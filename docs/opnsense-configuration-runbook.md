@@ -455,8 +455,28 @@ Rule 3 matters because rule 6 would otherwise let every VLAN reach the web inter
 | Kind of traffic | **Protocol** and **Destination port** |
 
 - **Never set a gateway on rules 1 to 4, and keep rule 5 above every rule that has one.** A rule with a gateway skips normal routing, so it would send traffic for your other VLANs out to the internet.
-- Use the groups, not a single gateway. When a single gateway is down, OPNsense silently sends that rule's traffic through the default one.
+- Use the groups for traffic that should move to the other provider in an outage. A single gateway does not do that reliably. For traffic that must **not** move, see below.
 - A changed rule affects new connections only. Existing ones stay on their old path until they end, or until you clear them in **Firewall → Diagnostics → States**.
+
+### Keep traffic on one provider
+
+Some traffic should wait for its own provider instead of moving to the other one, for example a server's large nightly backup that would fill the slower connection. That takes two rules, directly above rule 6 and below rule 5:
+
+| Order | Action | Source | Destination | Gateway |
+| --- | --- | --- | --- | --- |
+| 5a | Pass | The backup server | Any | `XFINITY`, the single gateway and **not** the group |
+| 5b | Block | The backup server | Any | |
+
+1. Give the device a fixed address, and use that as the source in both rules. Matching by device is more dependable than by port, because many programs change ports.
+2. **On both firewalls,** go to **Firewall → Settings → Advanced** and turn on **Skip rules when gateway is down**. This setting is not copied between them.
+
+**Why both are needed:** OPNsense's documentation says that a rule whose gateway is down normally uses the default gateway, which would be Starlink. With the setting on, rule 5a is left out instead, and rule 5b stops the traffic from reaching rule 6. In the 26.7 source, a gateway that only fails its monitoring seems to stay in the rule, so the traffic keeps going to Xfinity and fails there. Either way, it does not reach Starlink.
+
+**Check:** unplug Xfinity at the router. The device loses internet access while others on the same VLAN move to Starlink. Plug it back in, and the device reconnects over Xfinity.
+
+DNS lookups are not affected, because the firewall makes those itself.
+
+### Before you test the VLANs
 
 These rules are for IPv4. If you turn on IPv6 for a VLAN, it needs equivalent rules, because rule 5 does not match IPv6 addresses.
 
@@ -644,7 +664,7 @@ Between steps 2 and 5 the versions differ. After a major upgrade, connections ma
 
 - [Setup wizard](https://docs.opnsense.org/manual/wizard.html), [VLAN and LAGG setup](https://docs.opnsense.org/manual/how-tos/vlan_and_lagg.html), [devices](https://docs.opnsense.org/manual/other-interfaces.html) and [interface settings](https://docs.opnsense.org/manual/interfaces_settings.html)
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
-- [Two internet connections](https://docs.opnsense.org/manual/how-tos/multiwan.html), [gateways](https://docs.opnsense.org/manual/gateways.html) and [address translation](https://docs.opnsense.org/manual/nat.html)
+- [Two internet connections](https://docs.opnsense.org/manual/how-tos/multiwan.html), [gateways](https://docs.opnsense.org/manual/gateways.html), [skipping rules when a gateway is down](https://docs.opnsense.org/manual/firewall_settings.html) and [address translation](https://docs.opnsense.org/manual/nat.html)
 - [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html), including the shared address for outbound traffic and the upgrade order
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
 - OPNsense 26.7 kernel source: [handling of 169.254 addresses](https://github.com/opnsense/src/blob/stable/26.7/sys/netinet/ip_input.c)
