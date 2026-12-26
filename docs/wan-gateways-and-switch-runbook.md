@@ -8,6 +8,8 @@ This runbook connects two internet services to both OPNsense firewalls through o
 
 **Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware yet.
 
+**Open decision:** this version uses the MikroTik as a plain switch, with each firewall connecting to both services itself. If the MikroTik is to route to a virtual IP shared by the firewalls instead, Steps 3, 4 and 7 change. Settle that before starting Step 3.
+
 ## Progress
 
 | Step | Status |
