@@ -447,7 +447,7 @@ The modem and the dish both use `192.168.100.1`, and neither can be changed. The
 | S34 modem | `http://192.168.100.1` | WAN (Xfinity) |
 | Starlink dish | `http://192.168.101.1` | WAN2 (Starlink) |
 
-- **OPNsense needs a rule for each,** which sends it to the right link and allows only the management VLAN. See the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+- **OPNsense needs a static route and a firewall rule for each,** so that each page uses the right link and only the management VLAN can open it. See **Reach the modem and Starlink pages** in Step 9 of the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 - **The CARP addresses do not need to be in `192.168.100.0/24`.** The devices only see the MikroTik's own provider address, and it does the routing.
 - **The Starlink app looks for the dish at `192.168.100.1`,** so on your own Wi-Fi it reaches the modem instead. Some features may show the dish as disconnected. The app can still show statistics through your Starlink account.
 
