@@ -58,7 +58,7 @@ Management VLAN ------- mgmt -----------+
 | Secondary | `172.31.255.3` | `172.31.255.11` |
 | CARP address, held by the active firewall | `172.31.255.4` | `172.31.255.12` |
 
-Every address is set by hand, and nothing on these cables is untagged. **The networks and tags are examples: they must not overlap any internal network or VLAN tag.** If you change them, change them here and in OPNsense, and record the real ones privately.
+Every address is set by hand, and nothing on these cables is untagged. **The networks and tags are examples: they must not overlap any internal network or VLAN tag.** If you change them, change them here and in OPNsense, and record the real ones privately. **Keep them out of `192.168.100.0/24` and `192.168.101.0/24` too,** and do not use those two inside the network. The modem and dish management pages need them.
 
 **Who does what**
 
@@ -101,7 +101,7 @@ These tests do not include address translation, so real speeds will be lower on 
 | Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
 | `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus3` |
-| `wan-starlink` | Starlink router, either LAN port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
+| `wan-starlink` | Starlink Router Mini, its free Ethernet port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
 | `fw-primary` | Primary `igc0` | `sfp-sfpplus1`, with a copper module | `sfp-sfpplus1` |
 | `fw-secondary` | Secondary `igc0` | `ether3` (1 Gbps) | `sfp-sfpplus4` |
 | `mgmt` | Access (untagged) port in the management VLAN, on the internal network | `ether8` (1 Gbps) | `ether1` |
@@ -313,6 +313,7 @@ The last rule also blocks anything between `mgmt` and the other ports, and betwe
 ```
 /ip/firewall/nat
 add chain=srcnat action=masquerade out-interface-list=WAN comment="Translate to the provider address"
+add chain=dstnat in-interface=link-starlink dst-address=192.168.101.1 action=dst-nat to-addresses=192.168.100.1 comment="Dish page: stand-in address"
 ```
 
 ### One provider for each link
@@ -336,13 +337,15 @@ add chain=srcnat action=masquerade out-interface-list=WAN comment="Translate to 
    add interface=wan-starlink add-default-route=special-classless default-route-tables=to-starlink,main default-route-distance=2 use-peer-dns=no use-peer-ntp=no
    ```
 
-3. Make each provider's status page reachable through its own link. Both use `192.168.100.1`:
+3. Make the modem's and dish's management pages reachable, each through its own link:
 
    ```
    /ip/route
    add comment=modem-status dst-address=192.168.100.1/32 gateway=wan-xfinity routing-table=to-xfinity
    add comment=dish-status dst-address=192.168.100.1/32 gateway=wan-starlink routing-table=to-starlink
    ```
+
+   Both devices use `192.168.100.1`, so the dish gets a stand-in address. See [Management pages](#management-pages).
 
 4. Set the clock, so that log times are right:
 
@@ -368,19 +371,23 @@ The S34 is only a modem, so it has no bridge or pass-through mode to set. It has
 
 ## Step 7: Starlink bypass mode
 
-Bypass mode is Starlink's name for pass-through. It turns off the Starlink router's Wi-Fi and routing, and hands the connection to the MikroTik. **The Starlink router must stay plugged in**, because it powers the dish.
+Bypass mode is Starlink's name for pass-through. It turns off the Starlink router's Wi-Fi and routing, and hands the connection to the MikroTik.
+
+**Check which router you have.** Starlink's guide for the Standard 4 kit lists a **Router Mini** and a separate power supply that feeds both the dish and the router. Some kits come with the larger Router 3 instead, which feeds the dish itself. Either way, everything must stay plugged in.
 
 1. Set up the dish in the Starlink app as normal. Confirm that it is online and has finished any update.
 2. Make sure you have another way online, because **the Starlink Wi-Fi disappears** in the next step.
-3. While connected to the Starlink Wi-Fi, open the app and go to **Settings → Router → Bypass Mode**, and confirm. Menu names vary between app versions.
+3. While connected to the Starlink Wi-Fi, turn on **Bypass Mode** in the app. Menu names vary between app versions:
+   - **Router Mini:** **Network → Networks → Bypass Mode**
+   - **Router 3:** **Settings → Router → Bypass Mode**
+4. Connect the Starlink router's free Ethernet port to the `wan-starlink` port. On the Router Mini, that is the one the power supply is not using. On the Router 3, either port works.
 
-   Without the app, open `http://192.168.1.1` from a device connected to the Starlink router, choose **Enable Router Bypass Mode**, and confirm.
-4. Connect either LAN port on the Starlink router to the `wan-starlink` port.
-5. Restart the Starlink router by unplugging its power for a few seconds.
+   **Do not connect the MikroTik to the Starlink power supply.** Its ports carry power for Starlink equipment.
+5. Restart the Starlink equipment by unplugging its power for 30 seconds.
 
 **Check:** the Starlink Wi-Fi is gone, and `/ip/dhcp-client/print` shows `wan-starlink` as `bound`, normally with an address starting `100.`. An address starting `192.168.` means bypass mode is not on, or the dish is not online yet. `/ip/route/print where routing-table=to-starlink` shows a default route.
 
-**To undo bypass mode,** factory reset the router: press the recessed button between its Ethernet ports with a paper clip for 2 to 3 seconds. The app has no switch to turn it off. After any factory reset, turn bypass mode on again.
+**To undo bypass mode,** factory reset the router by pressing its reset button with a paper clip. The app has no switch to turn it off. After any factory reset, turn bypass mode on again.
 
 **What to expect from Starlink:** home plans normally give a shared address in `100.64.0.0/10` instead of a public one. Outgoing traffic works, but port forwards and VPN connections from outside do not.
 
@@ -409,7 +416,12 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 - [ ] A device that OPNsense sends to Xfinity and one that it sends to Starlink show different public addresses on an address-checking website.
 - [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. OPNsense marks the Xfinity gateway as down and moves its traffic to Starlink. Traffic already on Starlink is not interrupted.
 - [ ] Reconnect it. OPNsense marks Xfinity as up, and its traffic returns.
-- [ ] Repeat with Starlink, by unplugging the power to its router.
+- [ ] Repeat with Starlink, by unplugging its power supply.
+
+**Management pages**
+
+- [ ] From the management VLAN, both addresses in [Management pages](#management-pages) open.
+- [ ] From another VLAN, neither opens.
 
 **Security**
 
@@ -425,6 +437,21 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 ```
 
 Copy both from **Files** to a private place. **Never commit either to this repository.** The export shows the management address, and the backup holds the user accounts.
+
+## Management pages
+
+The modem and the dish both use `192.168.100.1`, and neither can be changed. The dish keeps that address in bypass mode. So the modem keeps its real address, and the MikroTik gives the dish a stand-in:
+
+| Device | Open | Must leave OPNsense by |
+| --- | --- | --- |
+| S34 modem | `http://192.168.100.1` | WAN (Xfinity) |
+| Starlink dish | `http://192.168.101.1` | WAN2 (Starlink) |
+
+- **OPNsense needs a rule for each,** which sends it to the right link and allows only the management VLAN. See the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+- **The CARP addresses do not need to be in `192.168.100.0/24`.** The devices only see the MikroTik's own provider address, and it does the routing.
+- **The Starlink app looks for the dish at `192.168.100.1`,** so on your own Wi-Fi it reaches the modem instead. Some features may show the dish as disconnected. The app can still show statistics through your Starlink account.
+
+**If the dish's page does not open,** first check it with a laptop connected directly to the Starlink router. Other owners reach it in bypass mode with a route like the one in Step 5, but the stand-in address has only been tested in the virtual router.
 
 ## Publishing a game server
 
@@ -501,7 +528,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 | `igc0` links at 1 Gbps or not at all | Try another cable, then the settings in [Copper modules](#copper-modules), then another module |
 | A copper link drops after a while | Check the module's temperature and add airflow |
 | Speeds are low and the processor is busy | Expected on the spare CRS305. On the RB5009, check that the fast path rule is counting traffic |
-| The wrong status page opens at `192.168.100.1` | Both the modem and the dish use it. The provider that OPNsense picks for your device decides which one you see |
+| A management page does not open | Check that OPNsense sends it to the right link, as in [Management pages](#management-pages) |
 | Locked out | Connect a laptop to `mgmt` and use WinBox by MAC address. As a last resort, use the reset button and restore the backup |
 
 ## Sources
@@ -509,7 +536,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 - S34: [data sheet](https://webcdn.cox.com/content/dam/cox/residential/support/internet/print_media/Arris_S34_DataSheet.pdf), [product page](https://www.surfboard.com/products/cable-modems/S34/), [installation](https://arris.my.salesforce-sites.com/consumers/kA5Qi0000003RjbKAE) and [web manager](https://arris.my.salesforce-sites.com/consumers/kA5Qi0000003RhmKAE)
 - Xfinity: [one public address per home plan](https://forums.xfinity.com/conversations/your-home-network/connecting-two-routers-for-two-separate-networks-on-one-modem/687fb97d36c1e52cbdfd23c6)
 - Modems remembering the previous device: [Netgear support](https://kb.netgear.com/000064992/Why-can-t-my-new-NETGEAR-router-get-Internet-access-when-connected-to-an-already-installed-modem). This is general advice, not specific to the S34
-- Starlink, from third parties because Starlink's own support pages could not be read: [bypass mode](https://www.satelliteinternet.com/resources/starlink-router-bypass-mode/), [Standard V4 with a Router 3](https://kpp-public.s3.amazonaws.com/54-1586_StandardStarlinkConfig) and [Starlink with OPNsense](https://kb.protectli.com/?p=95807)
+- Starlink: [Standard 4 setup guide](https://starlink.com/public-files/installation_guide_standard4_kit.pdf). From third parties, because Starlink's support articles could not be read: [bypass mode on both routers](https://speedify.com/blog/satellite-internet/starlink-bypass-mode/), [bypass mode on the Router 3](https://www.satelliteinternet.com/resources/starlink-router-bypass-mode/), [reaching the dish in bypass mode](https://zuralink.ng/starlink-bypass-mode-own-router/), [the same from a forum](https://community.home-assistant.io/t/starlink-in-bypass-mode-with-udm-pro/535929) and [Starlink with OPNsense](https://kb.protectli.com/?p=95807)
 - RB5009: [product page and speed tests](https://mikrotik.com/product/rb5009ug_s_in), [manual](https://manual.mikrotik.com/hardware/rb5009ug-plus-s-plus-in), [module compatibility](https://manual.mikrotik.com/docs/wired-connections/mikrotik-wired-interface-compatibility) and [a similar copper module in one](https://forum.mikrotik.com/t/rb5009-and-10gtek-asf-10g2-t-link-failures/268533)
 - CRS305: [product page and speed tests](https://mikrotik.com/product/crs305_1g_4s_in), [manual](https://manual.mikrotik.com/hardware/crs305-1g-4s-plus-in), [forum estimate as a router](https://forum.mikrotik.com/t/is-crs305-1g-4s-in-fast-enough-for-1000mbit-home-router/163705) and [copper modules at lower speeds](https://forum.mikrotik.com/t/crs305-1g-4s-in-w-at-t-5gbps-horrible-upload-speed/157377)
 - WT-SFP+-T: [Wintop listing for this model](https://www.wintopshop.com/shop/a/114.html) and [WTTOGTEC listing](https://home.woot.com/offers/wttogtec-transceiver), which does not name the model number
