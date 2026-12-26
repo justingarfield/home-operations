@@ -6,7 +6,7 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware, and the RouterOS commands have not been run anywhere yet.
+**Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware. The router configuration in Steps 3 to 5 was run on a virtual RouterOS 7.24.8 with simulated providers. Addressing, translation, the firewall rules, provider failover, a published port and a restart all worked there. That test says nothing about speed, modules, CARP or the real providers.
 
 **Open decision:** run this on the CRS305 already owned, or on an RB5009. The configuration is the same for both. Only the port names in Step 3 differ.
 
@@ -285,7 +285,7 @@ add chain=srcnat action=masquerade out-interface-list=WAN comment="Translate to 
 
 ### Provider failover
 
-The router tests each provider by pinging an address on the internet that it can only reach through that provider. If Xfinity's test address stops answering, Starlink's route takes over. MikroTik says a switch takes about 20 seconds with the default timing.
+The router tests each provider by pinging an address on the internet that it can only reach through that provider. If Xfinity's test address stops answering, Starlink's route takes over. MikroTik says a switch takes about 20 seconds with the default timing. In the virtual test it took 25 to 31 seconds, and about 8 seconds to return.
 
 1. Add the routes. The two test routes stay disabled until a provider gives an address:
 
@@ -325,7 +325,15 @@ The router tests each provider by pinging an address on the internet that it can
    }
    ```
 
-3. Drop old connections when the provider changes. Otherwise long-lived ones, such as calls and VPNs, can stay stuck on the provider that is no longer in use. In **System → Scripts**, add a script named `wan-watch`:
+3. Set the clock. **Do this before the next item,** because changing the time zone later can delay the schedule by hours:
+
+   ```
+   /system/clock/set time-zone-name=<time-zone>
+   /system/ntp/client/servers/add address=time.cloudflare.com
+   /system/ntp/client/set enabled=yes
+   ```
+
+4. Drop old connections when the provider changes. Otherwise long-lived ones, such as calls and VPNs, can stay stuck on the provider that is no longer in use. In **System → Scripts**, add a script named `wan-watch`:
 
    ```
    :global wanActive
@@ -345,20 +353,14 @@ The router tests each provider by pinging an address on the internet that it can
    Then run it every 10 seconds:
 
    ```
-   /system/scheduler/add name=wan-watch interval=10s on-event="/system/script/run wan-watch"
+   /system/scheduler/add name=wan-watch start-time=startup interval=10s on-event="/system/script/run wan-watch"
    ```
 
    This also drops connections when Xfinity returns. If the link network is not `172.31.255.0/29`, change the address in the script.
 
-4. Set the clock, so that log times are right:
+   **Check:** `/system/scheduler/print` shows a `next-run` within the next 10 seconds.
 
-   ```
-   /system/clock/set time-zone-name=<time-zone>
-   /system/ntp/client/servers/add address=time.cloudflare.com
-   /system/ntp/client/set enabled=yes
-   ```
-
-**Check before connecting anything:** `/ip/firewall/filter/print` shows 14 rules, with a plain `drop` rule at the end of both the `input` and `forward` chains.
+**Check before connecting anything:** `/ip/firewall/filter/print` shows the 14 rules above, with a plain `drop` rule at the end of both the `input` and `forward` chains.
 
 ## Step 6: Xfinity modem
 
@@ -412,7 +414,7 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 
 **Failover between providers**
 
-- [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. Within about 30 seconds, `/ip/route/print where active` shows `default-starlink` and browsing works.
+- [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. Within about 45 seconds, `/ip/route/print where active` shows `default-starlink` and browsing works.
 - [ ] Reconnect it. Traffic returns to Xfinity.
 
 **Security**
@@ -430,16 +432,42 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 
 Copy both from **Files** to a private place. **Never commit either to this repository.** The export shows the management address, and the backup holds the user accounts.
 
-## Publishing a service
+## Publishing a game server
 
-A port has to be opened twice: here, towards the shared address, and then in OPNsense. For example, for a web server:
+A port has to be opened twice: here, towards the shared address, and then in OPNsense, towards the server. Use the ports that the game's documentation lists, and only those:
 
 ```
 /ip/firewall/nat
-add chain=dstnat in-interface=wan-xfinity protocol=tcp dst-port=443 action=dst-nat to-addresses=172.31.255.4 comment="HTTPS to the firewalls"
+add chain=dstnat in-interface=wan-xfinity protocol=udp dst-port=<game-ports> action=dst-nat to-addresses=172.31.255.4 comment="Game: <name>" disabled=yes
 ```
 
-This works over Xfinity only, because Starlink's shared address cannot receive connections. Leave this out unless you need it.
+Add a second rule with `protocol=tcp` if the game needs it. Several ports can go in one rule, such as `27015,27020-27025`.
+
+- **Turn it on only while hosting,** with the first command, and off again with the second:
+
+  ```
+  /ip/firewall/nat/enable [find comment="Game: <name>"]
+  /ip/firewall/nat/disable [find comment="Game: <name>"]
+  ```
+
+- **Players can connect over Xfinity only.** While Starlink is in use, the server cannot be reached from outside, because Starlink's shared address does not accept incoming connections.
+- **Put game servers in their own VLAN,** which OPNsense blocks from reaching the others. A published server is the most likely way in.
+- **Do not turn on UPnP or NAT-PMP** on the MikroTik. Either would let devices open ports by themselves.
+- The Xfinity address can change. Use a dynamic DNS name for players instead of the number.
+
+**Check:** a player outside your network can join, and cannot any more once the rule is off.
+
+## Many connections at once
+
+Some applications open thousands of connections. The router keeps a record of each one, up to a limit that RouterOS sets from the device's memory. To compare the two during normal busy use:
+
+```
+/ip/firewall/connection/tracking/print
+```
+
+**Check:** `total-entries` stays well below `max-entries`. If it gets close, new connections start to fail for everyone. OPNsense has its own limit, shown in its state table.
+
+A virtual router with 384 MB of memory allowed 198,656 connections. The RB5009 has 1 GB and the CRS305 512 MB, so memory should not be the limit on either. On the CRS305, the processor is. The many small packets of such traffic are its weakest case.
 
 ## Updating the MikroTik
 
@@ -455,7 +483,16 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 **It is a single point of failure for both providers.** CARP only protects against losing a firewall.
 
 - **With a spare MikroTik:** run Steps 2 to 5 on it in advance, and keep it on the shelf. If you buy an RB5009, the CRS305 can be that spare. Swap the cables over, then restart the modem and the Starlink router.
-- **Without one:** connect the modem straight to the primary's `igc0`, set WAN to DHCP in OPNsense, and change outbound NAT back to the interface address. Take an OPNsense snapshot before you start, so that you can return to it. Keep the secondary off meanwhile, because the provider gives only one address.
+- **Without one:** connect the modem straight to the primary. This is from OPNsense's documentation and source, and has not been tested:
+  1. Turn the secondary off, and keep it off. Do not synchronize the firewalls until you are back to normal.
+  2. Download a configuration backup from the primary.
+  3. In **Interfaces → Virtual IPs → Settings**, disable the WAN CARP address. Otherwise the modem may lock on to its MAC address instead of the firewall's.
+  4. In **System → Gateways → Configuration**, disable the gateway that points to the MikroTik.
+  5. In **Firewall → NAT → Source NAT**, change the mode from Manual to Automatic. The manual rule stays saved.
+  6. Set WAN to DHCP, and turn on **Block private networks** and **Block bogon networks**, because WAN now faces the internet directly.
+  7. Connect the modem to the primary's `igc0`, then restart the modem.
+
+  To go back, reverse every one of these, including turning both **Block** options off.
 
 ## Troubleshooting
 
