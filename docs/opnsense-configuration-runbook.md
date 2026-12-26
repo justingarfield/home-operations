@@ -23,9 +23,9 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 9. Firewall rules | | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
-| 12. Link the two firewalls | | |
+| 12. Link the two firewalls | In progress: `pfsync` group created. Its user is still to add | |
 
-Steps 1 to 3 and part of Step 7 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
+Steps 1 to 3 and parts of Steps 7 and 12 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
 
 **How the two firewalls work together:** the primary is always on. The secondary is off, and is started by hand for maintenance or when the primary fails. See [If the primary fails](#if-the-primary-fails).
 
@@ -302,10 +302,30 @@ Outbound address translation (NAT) is automatic by default and covers new VLANs.
 
 ## Step 12: Link the two firewalls
 
+### Sync account, on the secondary
+
+The primary logs in to the secondary to copy settings across, so the account must exist on the **secondary**. The primary only stores its username and password.
+
+1. In **System → Access → Groups**, add the group:
+
+   | Option | Value |
+   | --- | --- |
+   | Group name | `pfsync` |
+   | Description | Used for synchronizing configuration and state information between Primary and Secondary OPNsense instance. |
+   | Privileges | **XMLRPC Library** only |
+
+2. In **System → Access → Users**, add a user for the sync, such as `ha-sync`, with a long random password. Make it a member of `pfsync` only, **not** `admins`. Leave **Login shell** and **Authorized keys** empty, so that it cannot use the console or SSH.
+
+**Protect this password like an administrator's.** The account cannot open the normal web pages, but its one privilege lets it replace most of the firewall's settings, including user accounts. The primary's configuration backups contain the password, which is another reason to encrypt them.
+
+Despite the group's name, this account is for copying **configuration**. The separate pfsync feature, which copies live connections, does not log in and does not use it.
+
+### Connect them
+
 Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
 1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
-2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the login of the secondary's personal administrator, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Choosing **Users and Groups** replaces the secondary's accounts with the primary's. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
+2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the sync account in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
 3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
 
 **Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
@@ -347,6 +367,7 @@ The network is down until you finish these steps, so keep a printed copy with th
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
 - [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html)
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
+- OPNsense 26.7 source for the sync account: [login check](https://github.com/opnsense/core/blob/stable/26.7/src/www/xmlrpc.php), [privilege definition](https://github.com/opnsense/core/blob/stable/26.7/src/opnsense/mvc/app/models/OPNsense/Core/ACL/ACL.xml) and [what a sync may change](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/xmlrpc/legacy.inc)
 - [Root password reset](https://docs.opnsense.org/troubleshooting/password_reset.html)
 - [Dnsmasq with two firewalls](https://docs.opnsense.org/manual/dnsmasq.html): separate ranges and the reply delay
 - The address plan, the manual takeover steps, the firewall rule set and the switch advice beyond the VLAN guide are general practice, not taken from OPNsense's documentation
