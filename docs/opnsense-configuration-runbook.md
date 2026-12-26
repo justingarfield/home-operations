@@ -13,7 +13,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | Step | Secondary | Primary |
 | --- | --- | --- |
 | 1. Setup wizard | Done | |
-| 2. Firmware update | Done | |
+| 2. Firmware update, then a snapshot | Done | |
 | 3. Reboot to clear the old LAN address | Done | |
 | 4. Plan and check the interfaces | | |
 | 5. LACP bond | | |
@@ -51,6 +51,7 @@ Nothing changes until you select **Apply** on the last screen. If you changed th
 1. In **System → Snapshots**, create a snapshot named `before-update`.
 2. In **System → Firmware → Status**, check for updates and install them. Repeat until none are offered.
 3. If the update restarts the server, enter the encryption passphrase at the console.
+4. Once the server is back up and working, create a second snapshot in **System → Snapshots**, named `after-update`. This is the clean, updated system to return to if a later step goes wrong.
 
 **Check:** `opnsense-version` in the shell shows the version you expect. Both firewalls should end up on the same version.
 
