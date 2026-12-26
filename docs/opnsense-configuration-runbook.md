@@ -15,7 +15,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 1. Setup wizard | Done | |
 | 2. Firmware update, then a snapshot | Done | |
 | 3. Reboot to clear the old LAN address | Done | |
-| 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization. Its prefix length still to change from `/32` to `/29` | |
+| 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization with a `/29` address. Its firewall rule and the other assignments are still to confirm | |
 | 5. LACP bond | | |
 | 6. VLANs | | |
 | 7. Management access | In progress: administrator created, root disabled. Console access still to confirm | |
