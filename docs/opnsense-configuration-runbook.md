@@ -313,6 +313,7 @@ The primary logs in to the secondary to copy settings across, so the account mus
    | Group name | `pfsync` |
    | Description | Used for synchronizing configuration and state information between Primary and Secondary OPNsense instance. |
    | Privileges | **XMLRPC Library** only |
+   | Source Networks | The primary's management address, as a `/32`. The privilege then works only from the primary |
 
 2. In **System → Access → Users**, add a user for the sync, such as `ha-sync`, with a long random password. Make it a member of `pfsync` only, **not** `admins`. Leave **Login shell** and **Authorized keys** empty, so that it cannot use the console or SSH.
 
