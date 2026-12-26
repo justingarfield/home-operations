@@ -15,12 +15,12 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 1. Setup wizard | Done | |
 | 2. Firmware update, then a snapshot | Done | |
 | 3. Reboot to clear the old LAN address | Done | |
-| 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization with a `/29` address. Its firewall rule and the other assignments are still to confirm | |
+| 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization with a `/29` address. The other assignments and the address plan are still to confirm | |
 | 5. LACP bond | | |
 | 6. VLANs | | |
 | 7. Management access | In progress: administrator created, root disabled. Console access still to confirm | |
 | 8. DHCP and DNS | | |
-| 9. Firewall rules | | |
+| 9. Firewall rules | Deferred until after the interfaces are set up | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
 | 12. Link the two firewalls | In progress: `config-sync` group and user created. Group membership and Source Networks still to confirm | |
@@ -132,20 +132,12 @@ The two `bge1` ports are joined by a cable, with nothing else on that link. Set 
    | **Source Networks** of the `config-sync` group | `/32` | It should match exactly one address, the primary's |
 
 3. Leave **Block private networks** and **Block bogon networks** off for this interface. **Both would block 169.254 addresses.**
-4. In **Firewall → Rules**, add this rule for Synchronization **on both firewalls**, because copying the rules replaces the secondary's with the primary's:
 
-   | Option | Value |
-   | --- | --- |
-   | Action, direction | Pass, in |
-   | Protocol | TCP |
-   | Source | Synchronization net |
-   | Destination, port | This Firewall, 443 (or the web interface port, if you changed it) |
+The link carries no traffic until its firewall rule is added in Step 9.
 
 The 169.254 range works here because the link only carries traffic between the two firewalls. OPNsense never forwards these addresses between networks, which also keeps the link private. Use a small private subnet instead if anything beyond the cable ever needs to reach it.
 
 **Check now:** in the shell, `ifconfig bge1` shows the address with netmask `0xfffffff8`, and **Interfaces → Assignments** shows the identifier `opt1`.
-
-**Check, once both firewalls are on:** each can ping the other from **Interfaces → Diagnostics → Ping** after you temporarily allow ICMP on Synchronization, or the sync in Step 12 succeeds.
 
 ### Check the assignments
 
@@ -283,6 +275,19 @@ OPNsense uses **Dnsmasq** for DHCP by default and recommends it below about 1,00
 
 A new VLAN interface has no rules, so everything its devices send is blocked. Only LAN starts with a rule that allows everything.
 
+### Synchronization
+
+In **Firewall → Rules**, add this rule for the Synchronization interface **on both firewalls**. Copying the rules in Step 12 replaces the secondary's with the primary's, so a rule that exists only on the secondary would disappear.
+
+| Option | Value |
+| --- | --- |
+| Action, direction | Pass, in |
+| Protocol | TCP |
+| Source | Synchronization net |
+| Destination, port | This Firewall, 443 (or the web interface port, if you changed it) |
+
+### VLANs
+
 The first matching rule wins. In **Firewall → Rules**, add these for each VLAN, in this order, with direction **in** and the VLAN's own network as the source:
 
 | Order | Action | Destination | Protocol and port | Purpose |
@@ -368,7 +373,7 @@ The separate pfsync feature, which copies live connections, does not log in and 
 
 ### Connect them
 
-Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
+Do this once both firewalls have passed Step 11, and both have the Synchronization rule from Step 9. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
 1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
 2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
