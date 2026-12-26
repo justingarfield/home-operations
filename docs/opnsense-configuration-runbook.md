@@ -23,8 +23,11 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 9. Firewall rules | | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
+| 12. Link the two firewalls | | |
 
-Steps 1 to 3 have been carried out. Steps 4 to 11 are the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
+Steps 1 to 3 have been carried out. Steps 4 to 12 are the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
+
+**How the two firewalls work together:** the primary is always on. The secondary is off, and is started by hand for maintenance or when the primary fails. See [If the primary fails](#if-the-primary-fails).
 
 ## Before you start
 
@@ -89,7 +92,7 @@ If the update included a new base system, refresh the boot loader on both disks 
 | `igc0` (2.5 Gbps) | WAN | WAN |
 | 4 × SFP+, starting at `ixl0` | LACP bond `lagg0`, carrying the VLANs as tagged traffic | No. Neither the ports nor `lagg0` itself |
 | `bge0` (1 Gbps) | Management, on an untagged switch port | LAN, renamed to MGMT |
-| `bge1` (1 Gbps) | Free. Possible direct link between the two firewalls | Not yet |
+| `bge1` (1 Gbps) | Free. A manual takeover does not need a direct link between the firewalls | No |
 
 Management belongs on the interface OPNsense calls **LAN** because the automatic anti-lockout rule, which always allows the web interface and SSH, applies to LAN when it exists. You can change the description to MGMT; the rule follows the interface, not its name.
 
@@ -97,19 +100,21 @@ The management VLAN stays off the bond to the firewalls, because OPNsense should
 
 ### Address plan
 
-Decide this before creating VLANs. If both firewalls are on at once with the same VLAN addresses, they conflict. Reserving three addresses per VLAN avoids renumbering later:
+Each VLAN needs three addresses. Devices always use the shared one as their gateway and DNS server, so nothing on the network has to change when the secondary takes over.
 
 | Address | Use |
 | --- | --- |
-| `.1` | Shared gateway address, if you set up failover |
-| `.2` | Primary |
-| `.3` | Secondary |
+| `.1` | Shared gateway address, held by whichever firewall is in charge |
+| `.2` | Primary's own address |
+| `.3` | Secondary's own address |
+
+The separate addresses let both firewalls be on at once during maintenance without a conflict. The management network needs only `.2` and `.3`, unless the firewalls are also its gateway.
 
 Copy this worksheet to a private place and fill it in there:
 
-| VLAN name | Tag | Network | Primary | Secondary | Gateway | DHCP range | May reach |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | |
+| VLAN name | Tag | Network | Primary | Secondary | Shared gateway | VHID | Primary DHCP range | Secondary DHCP range | May reach |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | | | |
 
 ### Check the assignments
 
@@ -160,10 +165,21 @@ For each VLAN in the worksheet:
    | IPv4 address | This server's address from the worksheet, with its prefix length |
 
 3. Select **Save**, then **Apply**.
+4. In **Interfaces → Virtual IPs → Settings**, add the shared gateway address:
+
+   | Option | Value |
+   | --- | --- |
+   | Mode | CARP |
+   | Interface | The VLAN |
+   | Network / Address | The `.1` address, with the same prefix length as the interface |
+   | Password | A random password, the same on both firewalls. Store it privately |
+   | VHID Group | A number from 1 to 255, different for each VLAN and the same on both firewalls |
+   | Advbase | `1` |
+   | Advskew | `0` on the primary, `100` on the secondary. The lower number wins when both are on |
 
 Create and test one VLAN before adding the rest. **Create them in the same order on both firewalls.** OPNsense numbers them `opt1`, `opt2` and so on, and settings copied between the two only fit if those numbers match.
 
-**Check:** a device with a static address in the VLAN appears in **Interfaces → Diagnostics → ARP Table** on the right interface after you ping the firewall from it. The ping itself fails until Step 9, because a new interface has no rules allowing traffic in.
+**Check:** a device with a static address in the VLAN appears in **Interfaces → Diagnostics → ARP Table** on the right interface after you ping the firewall from it. The ping itself fails until Step 9, because a new interface has no rules allowing traffic in. **Interfaces → Virtual IPs → Status** shows the shared address as MASTER while this is the only firewall on.
 
 ## Step 7: Management access
 
@@ -189,13 +205,13 @@ OPNsense uses **Dnsmasq** for DHCP by default and recommends it below about 1,00
 
 1. **Make sure nothing else hands out addresses on the VLAN.** Two DHCP servers on one network cause faults that are hard to trace.
 2. In **Services → Dnsmasq DNS & DHCP → General**, add the VLAN interfaces to **Interface**, and leave **DHCP register firewall rules** on so that DHCP works without a rule of your own.
-3. In **DHCP ranges**, add a range for each VLAN. Leave out the addresses reserved in Step 4.
-4. In **DHCP ranges**, check for leftover ranges from the wizard or first boot, such as `192.168.1.100` to `192.168.1.199`. Delete any you do not want.
-5. In **Services → Unbound DNS → General**, check that the resolver is enabled.
+3. In **DHCP ranges**, add a range for each VLAN, with **Disable HA sync** on. Leave out the addresses reserved in Step 4. **Give the two firewalls ranges that do not overlap,** because they do not share their lists of issued addresses.
+4. In **DHCP options**, set `router[3]` and `dns-server[6]` for each VLAN to its shared `.1` address. By default, Dnsmasq hands out the firewall's own address, which stops working after a takeover.
+5. In **General**, turn on **Disable HA sync**. On the secondary only, set **DHCP reply delay** to `10`, so that the primary answers first when both are on.
+6. In **DHCP ranges**, check for leftover ranges from the wizard or first boot, such as `192.168.1.100` to `192.168.1.199`. Delete any you do not want.
+7. In **Services → Unbound DNS → General**, check that the resolver is enabled.
 
-**Check:** after Step 9, a device on each VLAN gets an address in the right range, and the firewall's address in that VLAN as its gateway and DNS server.
-
-If you add a shared gateway address later, DHCP must hand out that address instead.
+**Check:** after Step 9, a device on each VLAN gets an address in the right range, and the shared `.1` address as its gateway and DNS server.
 
 ## Step 9: Firewall rules
 
@@ -248,18 +264,46 @@ Outbound address translation (NAT) is automatic by default and covers new VLANs.
 - [ ] The Step 9 checks still pass.
 - [ ] `zpool status zroot` shows ONLINE with no errors.
 
-## Still to decide
+## Step 12: Link the two firewalls
 
-**How the two firewalls take over from each other.** The plan is for the primary to stay on, and for the secondary to start only for changes or after a failure. Settle this before configuring the primary:
+Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
-- **Manual takeover:** you start the secondary and enter its passphrase when the primary fails. This fits the plan, but the network is down until you do.
-- **Automatic failover (CARP):** the shared gateway address moves by itself, but only if the secondary is already running and unlocked.
+1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
+2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter an administrator login for it, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
+3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
 
-Either way:
+**Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
 
-- **Do not run both with the same addresses.** This includes restoring one firewall's backup onto the other.
-- **WAN:** the usual CARP design needs three public addresses. With one address from the provider, only one firewall can use it at a time, so keep the secondary's WAN cable unplugged while the primary is online.
-- **Copying settings:** **System → High Availability** can push changes from the primary to the secondary while both are on. Set this up on the primary only.
+### Routine maintenance
+
+1. Start the secondary with its WAN cable unplugged, and enter the passphrase.
+2. Make changes on the primary, then synchronize.
+3. Update the secondary's firmware. It needs internet access through the primary for this. **Not yet tested:** in **System → Gateways → Configuration** on the secondary, add a gateway on MGMT with the primary's management address, **Upstream Gateway** off, and a higher **Priority** number than the WAN gateway.
+4. Run `zpool scrub zroot`, download a fresh configuration backup, and shut the secondary down.
+
+Do this regularly. The secondary can only replace the primary with the settings and firmware it last received.
+
+## If the primary fails
+
+The network is down until you finish these steps, so keep a printed copy with the servers.
+
+1. **Turn the primary off completely**, so that it cannot come back halfway through.
+2. Move the WAN cable from the primary's `igc0` to the secondary's `igc0`.
+3. Turn on the secondary and enter its encryption passphrase at the console.
+4. In **Interfaces → Virtual IPs → Status**, check that every shared address is MASTER.
+5. Check that WAN has a public address in **Interfaces → Overview**. If not, restart the modem. Some providers only accept the last device they saw.
+6. Test the internet from a device on a VLAN. Existing connections drop, but devices do not need new settings.
+
+### Going back to the primary
+
+1. Shut the secondary down.
+2. Move the WAN cable back to the primary.
+3. Turn on the primary, enter its passphrase and repeat the checks above.
+4. Make any changes you made on the secondary again on the primary. The next synchronization overwrites them.
+
+**Do not start the primary while the secondary is in charge.** It takes over the shared addresses straight away, without a WAN connection.
+
+**Test the whole takeover once, at a quiet time,** before relying on it.
 
 ## Sources
 
@@ -267,4 +311,5 @@ Either way:
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
 - [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html)
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc)
-- The address plan, the firewall rule set and the switch advice beyond the VLAN guide are general practice, not taken from OPNsense's documentation
+- [Dnsmasq with two firewalls](https://docs.opnsense.org/manual/dnsmasq.html): separate ranges and the reply delay
+- The address plan, the manual takeover steps, the firewall rule set and the switch advice beyond the VLAN guide are general practice, not taken from OPNsense's documentation
