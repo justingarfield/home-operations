@@ -52,34 +52,52 @@ These two tags exist only between this switch and `igc0` on the firewalls. **The
 
 ## Step 1: Parts and cabling plan
 
-The four SFP+ ports are empty cages, so each copper cable needs a module.
+The switch already has four 10 Gbps copper (RJ45) SFP+ modules fitted, one per SFP+ port. **Their model is not recorded yet, and it matters:** some 10 Gbps copper modules cannot link at 2.5 Gbps or 1 Gbps, which is all this plan uses.
 
-| Switch port | Connects to | Module | Link speed |
+| Switch port | Connects to | Module must support | Link speed |
 | --- | --- | --- | --- |
-| `sfp-sfpplus1` | Primary `igc0` | 10GBASE-T multi-speed module, such as MikroTik S+RJ10 | 2.5 Gbps |
-| `sfp-sfpplus2` | Starlink router, either LAN port | 1 Gbps copper module, such as MikroTik S-RJ01 | 1 Gbps |
-| `sfp-sfpplus3` | S34 modem, **2.5 Gbps** port | Same as `sfp-sfpplus1` | 2.5 Gbps |
-| `sfp-sfpplus4` | Secondary `igc0`, unplugged at the firewall | Same as `sfp-sfpplus1` | 2.5 Gbps |
-| `ether1` | Access (untagged) port in the management VLAN on the main switch | None needed | 1 Gbps |
+| `sfp-sfpplus1` | Primary `igc0` | 2.5 Gbps | 2.5 Gbps |
+| `sfp-sfpplus2` | Starlink router, either LAN port | 1 Gbps | 1 Gbps |
+| `sfp-sfpplus3` | S34 modem, **2.5 Gbps** port | 2.5 Gbps | 2.5 Gbps |
+| `sfp-sfpplus4` | Secondary `igc0`, unplugged at the firewall | 2.5 Gbps | 2.5 Gbps |
+| `ether1` | Access (untagged) port in the management VLAN on the main switch | No module, built-in port | 1 Gbps |
 
-- **Heat:** the S+RJ10 can reach 90 °C. MikroTik advises one in each block of four ports, never two side by side, and extra cooling in a switch without a fan. **This plan fits three, which goes beyond that advice, so point a small fan at the switch from the start.**
-  - The cooler Starlink module sits between the primary's and the modem's.
-  - The modem's and the secondary's are side by side. The secondary's normally has no link. Both work at once only during a takeover, when the primary's is idle.
-  - To avoid two side by side altogether, leave the secondary's module out of the switch until a takeover, or use one firewall cable and move it between the two servers. Either way two remain fitted, still one more than the strictest advice.
-- **2.5 Gbps:** the S+RJ10 always picks the fastest speed both ends support, and cannot be forced to a chosen one. `igc0` and the modem both top out at 2.5 Gbps, so that is what each should settle on.
+- **Heat:** 10 Gbps copper modules run hot. MikroTik says its own, the S+RJ10, can reach 90 °C. It advises one in each block of four ports, and extra cooling when they sit side by side or the switch has no fan. **Four is well beyond that advice, so point a small fan at the switch from the start.** To reduce the heat:
+  - Take the secondary's module out until a takeover. Its port has no link in normal use.
+  - Replace the Starlink module with a 1 Gbps copper one, such as MikroTik S-RJ01. Starlink's link is only 1 Gbps.
+- **Speed:** the S+RJ10 always picks the fastest speed both ends support, and cannot be forced to a chosen one. `igc0` and the modem both top out at 2.5 Gbps, so that is what each should settle on. Other makes may behave differently.
 - **Cables:** use Cat 5e or better.
 
 ### Modem speed
 
-The S34 has one 2.5 Gbps port and one 1 Gbps port. **Use the 2.5 Gbps port.** The other would cap the 1.2 Gbps service at about 940 Mbps. The modem's module must be a multi-speed one for the same reason.
+The S34 has one 2.5 Gbps port and one 1 Gbps port. **Use the 2.5 Gbps port.** The other would cap the 1.2 Gbps service at about 940 Mbps. The modem's module must support 2.5 Gbps for the same reason.
 
 The firewall's 2.5 Gbps link has room for the full Xfinity service and Starlink together.
 
-**Check:** you have three multi-speed modules, one 1 Gbps module, five cables, a small fan, and a free port in the management VLAN.
+**Check:** you have four modules, five cables, a small fan, and a free port in the management VLAN.
+
+### Check the modules
+
+Run this on the switch once Step 2 is done. The model shows without a cable. For the link speed, connect each module to the equipment it will serve:
+
+```
+/interface/ethernet/monitor sfp-sfpplus1,sfp-sfpplus2,sfp-sfpplus3,sfp-sfpplus4 once
+```
+
+| Field | What to look for |
+| --- | --- |
+| `sfp-vendor-name`, `sfp-vendor-part-number` | The model. Look up its data sheet, and confirm that it lists 2.5 Gbps, and 1 Gbps for Starlink |
+| `sfp-temperature` | The module's temperature, in °C. Compare it with the maximum in the data sheet. Some modules do not report one |
+| `status` | `link-ok` with a cable connected |
+| `rate` | The speed the switch believes it has. **It may show 10 Gbps for a 2.5 Gbps link** |
+
+Because `rate` can be wrong, confirm the real speed at the other end: `ifconfig igc0` on the firewall, and the speed test in Step 7 for the modem.
+
+**If a module links at neither 2.5 Gbps nor 1 Gbps,** it supports only 10 Gbps, or needs its speed set by hand. Replace it with a multi-speed module such as the S+RJ10.
 
 ## Step 2: Prepare the switch
 
-Do this at a desk, with **only a laptop connected to `ether1`** and no modules cabled.
+Do this at a desk, with **only a laptop connected to `ether1`** and nothing connected to the SFP+ modules.
 
 1. Install [WinBox](https://mikrotik.com/download) on the laptop, and download the current **long-term** RouterOS package for **ARM**. Version 7.24.8 was released in December 2026.
 2. Power on the switch and open WinBox. In **Neighbors**, connect by the switch's MAC address, so that later address changes do not cut you off. Log in as `admin`, with the password on the device's sticker, or no password if there is none.
@@ -234,7 +252,7 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 - [ ] The Xfinity interface has a public address, and the Starlink interface normally has one starting `100.`. An address starting `192.168.` on Starlink means bypass mode is not on.
 - [ ] A speed test over Xfinity goes clearly above 940 Mbps down. A result stuck near 940 Mbps means a link is running at 1 Gbps: the modem's port, a module, or the test device itself.
 - [ ] Unplugging the modem moves traffic to Starlink, and plugging it back in returns it.
-- [ ] After an hour of use, no S+RJ10 link has dropped. Check the temperatures with `/interface/ethernet/monitor sfp-sfpplus1,sfp-sfpplus3 once`.
+- [ ] After an hour of use, no link has dropped, and every module is below its data sheet's maximum temperature. Use the command in [Check the modules](#check-the-modules).
 
 ## Step 8: Back up the switch
 
@@ -265,8 +283,8 @@ Unplug the cable again before the primary returns.
 | --- | --- |
 | Xfinity gives no address | Restart the modem with only one firewall connected |
 | Starlink gives a `192.168.` address | Check bypass mode, then restart the Starlink router |
-| `igc0` links at 1 Gbps or not at all | Try another cable, then the module in another port, then another module |
-| Xfinity is stuck near 940 Mbps | Check that the cable is in the modem's 2.5 Gbps port, and that both modules on its path are multi-speed |
+| `igc0` links at 1 Gbps or not at all | Try another cable, then check that the module supports 2.5 Gbps, then another module |
+| Xfinity is stuck near 940 Mbps | Check that the cable is in the modem's 2.5 Gbps port, and that both modules on its path support 2.5 Gbps |
 | A copper link drops after a while | Check the module's temperature with `/interface/ethernet/monitor sfp-sfpplus1 once`, and add airflow |
 | Speeds are low and the switch's processor is busy | Check for the `H` flag on every port, as in Step 4 |
 | Only one of the modem and dish status pages opens | Expected. Both use `192.168.100.1`, so the firewall can route to only one at a time |
