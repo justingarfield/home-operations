@@ -29,7 +29,7 @@ This runbook connects two internet services to both OPNsense firewalls through a
 | Service | Equipment | Speed | Role |
 | --- | --- | --- | --- |
 | Xfinity | Arris SURFboard S34 | 1.2 Gbps down, 35 Mbps up | In use at the same time as Starlink |
-| Starlink | Standard 4 dish with its Starlink router | Varies | In use at the same time as Xfinity |
+| Starlink | Standard 4 dish with its Starlink router | 100 Mbps down, 35 Mbps up | In use at the same time as Xfinity |
 
 Two things shape this design:
 
@@ -413,6 +413,7 @@ Starlink's current setup guide for the Standard 4 shows a smaller router and a s
 **Speed**
 
 - [ ] A speed test over Xfinity goes clearly above 940 Mbps through the primary.
+- [ ] A speed test over Starlink reaches about 100 Mbps down and 35 Mbps up.
 - [ ] `/system/resource/print` during the test shows how busy the processor is.
 
 **Failover between firewalls**
