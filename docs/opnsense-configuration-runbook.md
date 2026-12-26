@@ -23,7 +23,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 9. Firewall rules | | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
-| 12. Link the two firewalls | In progress: `config-sync` group and user created. Checklist in Step 12 still to confirm | |
+| 12. Link the two firewalls | In progress: `config-sync` group and user created. Group membership and Source Networks still to confirm | |
 
 Steps 1 to 3 and parts of Steps 7 and 12 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
 
@@ -93,7 +93,7 @@ If the update included a new base system, refresh the boot loader on both disks 
 | `igc0` (2.5 Gbps) | WAN | WAN |
 | 4 × SFP+, starting at `ixl0` | LACP bond `lagg0`, carrying the VLANs as tagged traffic | No. Neither the ports nor `lagg0` itself |
 | `bge0` (1 Gbps) | Management, on an untagged switch port | LAN, renamed to MGMT |
-| `bge1` (1 Gbps) | Free. A manual takeover does not need a direct link between the firewalls | No |
+| `bge1` (1 Gbps) | Direct cable to the other firewall, for copying settings | SYNC |
 
 Management belongs on the interface OPNsense calls **LAN** because the automatic anti-lockout rule, which always allows the web interface and SSH, applies to LAN when it exists. You can change the description to MGMT; the rule follows the interface, not its name.
 
@@ -117,13 +117,33 @@ Copy this worksheet to a private place and fill it in there:
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | | | | |
 
+### Sync link
+
+The two `bge1` ports are joined by a cable, with nothing else on that link. Set this up **before adding VLANs**, so that SYNC gets the same internal number (`opt1`) on both firewalls.
+
+1. In **Interfaces → Assignments**, add `bge1` with **Enabled** on, the description `SYNC`, and **Static IPv4**.
+2. Give each firewall its own static address from `169.254.0.0/16`, for example `169.254.X.1/30` on the primary and `169.254.X.2/30` on the secondary, with the same number for `X`. Record the real addresses privately.
+3. Leave **Block private networks** and **Block bogon networks** off for this interface. **Both would block 169.254 addresses.**
+4. In **Firewall → Rules**, add this rule for SYNC **on both firewalls**, because copying the rules replaces the secondary's with the primary's:
+
+   | Option | Value |
+   | --- | --- |
+   | Action, direction | Pass, in |
+   | Protocol | TCP |
+   | Source | SYNC net |
+   | Destination, port | This Firewall, 443 (or the web interface port, if you changed it) |
+
+The 169.254 range works here because the link only carries traffic between the two firewalls. OPNsense never forwards these addresses between networks, which also keeps the link private. Use a small private subnet instead if anything beyond the cable ever needs to reach it.
+
+**Check, once both firewalls are on:** each can ping the other from **Interfaces → Diagnostics → Ping** after you temporarily allow ICMP on SYNC, or the sync in Step 12 succeeds.
+
 ### Check the assignments
 
 Go to **Interfaces → Assignments** and compare them with the target layout.
 
 **Avoid the console's 1) Assign interfaces from here on.** It removes every optional interface you do not enter again, sets WAN back to DHCP, and clears all bonds or VLANs if you answer yes to those questions. Use the web interface instead, and keep the console for emergencies.
 
-**Check:** WAN is `igc0`, LAN is `bge0`, and no `ixl` port or `lagg0` is assigned.
+**Check:** WAN is `igc0`, LAN is `bge0`, SYNC is `bge1`, and no `ixl` port or `lagg0` is assigned.
 
 ## Step 5: LACP bond
 
@@ -313,7 +333,7 @@ The primary logs in to the secondary to copy settings across, so the account mus
    | Group name | `config-sync` |
    | Description | Used for synchronizing configuration between Primary and Secondary OPNsense instance. |
    | Privileges | **XMLRPC Library** only |
-   | Source Networks | The primary's management address, as a `/32`. The privilege then works only from the primary |
+   | Source Networks | The primary's address on the SYNC link, as a `/32`. The privilege then works only from the primary, over that cable |
 
 2. In **System → Access → Users**, add the user:
 
@@ -328,9 +348,9 @@ The primary logs in to the secondary to copy settings across, so the account mus
 
 **Check:**
 
-- [ ] The group and user are on the secondary.
+- [x] The group and user are on the secondary.
 - [ ] The user is a member of `config-sync` and no other group.
-- [ ] The group's **Source Networks** is set to the primary's management address.
+- [ ] The group's **Source Networks** is set to the primary's SYNC address, as a `/32`.
 
 **Protect this password like an administrator's.** The account cannot open the normal web pages, but its one privilege lets it replace most of the firewall's settings, including user accounts. The primary's configuration backups contain the password, which is another reason to encrypt them.
 
@@ -341,7 +361,7 @@ The separate pfsync feature, which copies live connections, does not log in and 
 Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
 1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
-2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
+2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's address on the SYNC link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
 3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
 
 **Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
@@ -383,6 +403,7 @@ The network is down until you finish these steps, so keep a printed copy with th
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
 - [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html)
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
+- OPNsense 26.7 kernel source: [handling of 169.254 addresses](https://github.com/opnsense/src/blob/stable/26.7/sys/netinet/ip_input.c)
 - OPNsense 26.7 source for the sync account: [login check](https://github.com/opnsense/core/blob/stable/26.7/src/www/xmlrpc.php), [privilege definition](https://github.com/opnsense/core/blob/stable/26.7/src/opnsense/mvc/app/models/OPNsense/Core/ACL/ACL.xml) and [what a sync may change](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/xmlrpc/legacy.inc)
 - [Root password reset](https://docs.opnsense.org/troubleshooting/password_reset.html)
 - [Dnsmasq with two firewalls](https://docs.opnsense.org/manual/dnsmasq.html): separate ranges and the reply delay
