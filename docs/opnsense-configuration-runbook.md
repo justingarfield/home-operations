@@ -18,14 +18,14 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 4. Plan and check the interfaces | | |
 | 5. LACP bond | | |
 | 6. VLANs | | |
-| 7. Management access | | |
+| 7. Management access | In progress: administrator created, root disabled. Console access still to confirm | |
 | 8. DHCP and DNS | | |
 | 9. Firewall rules | | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
 | 12. Link the two firewalls | | |
 
-Steps 1 to 3 have been carried out. Steps 4 to 12 are the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
+Steps 1 to 3 and part of Step 7 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
 
 **How the two firewalls work together:** the primary is always on. The secondary is off, and is started by hand for maintenance or when the primary fails. See [If the primary fails](#if-the-primary-fails).
 
@@ -33,6 +33,7 @@ Steps 1 to 3 have been carried out. Steps 4 to 12 are the plan, checked against 
 
 - [ ] Someone can reach the server's monitor and keyboard. Every reboot stops at the disk encryption passphrase, and the console is the way back in if a network change locks you out.
 - [ ] A laptop is connected to the port that carries the web interface.
+- [ ] You know how to reach the console menu once root is disabled. Log in as your administrator and run `sudo /usr/local/sbin/opnsense-shell`. Commands in this runbook need root, so run them from **8) Shell** in that menu. Step 7 sets this up.
 - [ ] No other firewall on the same network uses the addresses you are about to assign.
 
 ## Step 1: Setup wizard
@@ -183,8 +184,15 @@ Create and test one VLAN before adding the rest. **Create them in the same order
 
 ## Step 7: Management access
 
-1. In **System → Access → Users**, add a personal administrator in the `admins` group. Paste your SSH public key into **Authorized keys**, and choose a login shell if you will use SSH.
-2. In **System → Settings → Administration**, set:
+### Personal administrator
+
+1. In **System → Access → Users**, add a personal administrator and make it a member of the `admins` group.
+2. Set **Login shell** to `/bin/csh`. **Without a login shell, the account works only in the web interface,** not at the console or over SSH.
+3. If you will use SSH, paste your public key into **Authorized keys**.
+
+### Administration settings
+
+1. In **System → Settings → Administration**, set:
 
    | Option | Value |
    | --- | --- |
@@ -194,10 +202,38 @@ Create and test one VLAN before adding the rest. **Create them in the same order
    | Permit root user login | Off |
    | Permit password login | Off, so that only keys work |
    | Password protect the console menu | On |
+   | Sudo | **Ask password.** The default, **Disallow**, leaves your administrator without root rights at the console |
 
-3. In **Firewall → Settings → Advanced**, leave **Disable anti-lockout** unticked.
+2. In **Firewall → Settings → Advanced**, leave **Disable anti-lockout** unticked.
 
-**Check:** before closing your current session, log in as the new user in a private browser window and over SSH. Keep the root password for the console.
+### Test the console, then disable root
+
+1. Log out of the web interface, and log in as the new administrator.
+2. At the server's own keyboard, log in as the new administrator and run:
+
+   ```
+   sudo /usr/local/sbin/opnsense-shell
+   ```
+
+   **Check:** after you enter your own password, the usual numbered menu appears, and **8) Shell** opens a root shell. Your administrator gets a plain prompt at login, because OPNsense does not offer the menu as a login shell.
+3. Only then edit `root` in **System → Access → Users**, and turn on **Disabled**.
+
+**If root is already disabled,** do the console test now, while you can still change settings in the web interface. If it fails, turn root back on until it works.
+
+Disabling root blocks its login in the web interface, at the console and over SSH. The account stays in place underneath, so scheduled jobs keep running. **3) Reset the root password** in the console menu turns root back on, so disable it again afterwards.
+
+### If nobody can log in
+
+1. Restart the server and enter the encryption passphrase.
+2. At the OPNsense boot menu, choose **Boot Single User**, and press Enter when asked for a shell.
+3. Run these commands. They set a new root password and turn root back on:
+
+   ```
+   /sbin/mount -u /
+   /sbin/zfs mount -a
+   /usr/local/sbin/opnsense-shell password
+   reboot
+   ```
 
 ## Step 8: DHCP and DNS
 
@@ -269,7 +305,7 @@ Outbound address translation (NAT) is automatic by default and covers new VLANs.
 Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
 1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
-2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter an administrator login for it, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
+2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the login of the secondary's personal administrator, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Choosing **Users and Groups** replaces the secondary's accounts with the primary's. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
 3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
 
 **Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
@@ -289,7 +325,7 @@ The network is down until you finish these steps, so keep a printed copy with th
 
 1. **Turn the primary off completely**, so that it cannot come back halfway through.
 2. Move the WAN cable from the primary's `igc0` to the secondary's `igc0`.
-3. Turn on the secondary and enter its encryption passphrase at the console.
+3. Turn on the secondary and enter its encryption passphrase at the console. If you need the console menu, log in as your administrator and run `sudo /usr/local/sbin/opnsense-shell`.
 4. In **Interfaces → Virtual IPs → Status**, check that every shared address is MASTER.
 5. Check that WAN has a public address in **Interfaces → Overview**. If not, restart the modem. Some providers only accept the last device they saw.
 6. Test the internet from a device on a VLAN. Existing connections drop, but devices do not need new settings.
@@ -310,6 +346,7 @@ The network is down until you finish these steps, so keep a printed copy with th
 - [Setup wizard](https://docs.opnsense.org/manual/wizard.html), [VLAN and LAGG setup](https://docs.opnsense.org/manual/how-tos/vlan_and_lagg.html), [devices](https://docs.opnsense.org/manual/other-interfaces.html) and [interface settings](https://docs.opnsense.org/manual/interfaces_settings.html)
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
 - [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html)
-- OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc)
+- OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
+- [Root password reset](https://docs.opnsense.org/troubleshooting/password_reset.html)
 - [Dnsmasq with two firewalls](https://docs.opnsense.org/manual/dnsmasq.html): separate ranges and the reply delay
 - The address plan, the manual takeover steps, the firewall rule set and the switch advice beyond the VLAN guide are general practice, not taken from OPNsense's documentation
