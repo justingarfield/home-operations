@@ -23,7 +23,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 9. Firewall rules | | |
 | 10. Maintenance settings | | |
 | 11. Backup and final checks | | |
-| 12. Link the two firewalls | In progress: `pfsync` group created. Its user is still to add | |
+| 12. Link the two firewalls | In progress: `config-sync` group and user created. Checklist in Step 12 still to confirm | |
 
 Steps 1 to 3 and parts of Steps 7 and 12 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
 
@@ -310,23 +310,38 @@ The primary logs in to the secondary to copy settings across, so the account mus
 
    | Option | Value |
    | --- | --- |
-   | Group name | `pfsync` |
-   | Description | Used for synchronizing configuration and state information between Primary and Secondary OPNsense instance. |
+   | Group name | `config-sync` |
+   | Description | Used for synchronizing configuration between Primary and Secondary OPNsense instance. |
    | Privileges | **XMLRPC Library** only |
    | Source Networks | The primary's management address, as a `/32`. The privilege then works only from the primary |
 
-2. In **System → Access → Users**, add a user for the sync, such as `ha-sync`, with a long random password. Make it a member of `pfsync` only, **not** `admins`. Leave **Login shell** and **Authorized keys** empty, so that it cannot use the console or SSH.
+2. In **System → Access → Users**, add the user:
+
+   | Option | Value |
+   | --- | --- |
+   | Username | `config-sync` |
+   | Password | A long random password, stored privately |
+   | Full name | Configuration Synchronization |
+   | Comment | Used for synchronizing configuration between Primary and Secondary OPNsense instance. |
+   | Group membership | `config-sync` only, **not** `admins` |
+   | Login shell, Authorized keys | Empty, so that it cannot use the console or SSH |
+
+**Check:**
+
+- [ ] The group and user are on the secondary.
+- [ ] The user is a member of `config-sync` and no other group.
+- [ ] The group's **Source Networks** is set to the primary's management address.
 
 **Protect this password like an administrator's.** The account cannot open the normal web pages, but its one privilege lets it replace most of the firewall's settings, including user accounts. The primary's configuration backups contain the password, which is another reason to encrypt them.
 
-Despite the group's name, this account is for copying **configuration**. The separate pfsync feature, which copies live connections, does not log in and does not use it.
+The separate pfsync feature, which copies live connections, does not log in and does not use this account.
 
 ### Connect them
 
 Do this once both firewalls have passed Step 11. The secondary's WAN cable stays unplugged whenever the primary is on. This assumes your provider gives you one public address, which only one firewall can use at a time.
 
 1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
-2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the sync account in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
+2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's management address, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
 3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
 
 **Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
