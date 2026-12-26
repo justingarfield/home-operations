@@ -313,7 +313,7 @@ The last rule also blocks anything between `mgmt` and the other ports, and betwe
 ```
 /ip/firewall/nat
 add chain=srcnat action=masquerade out-interface-list=WAN comment="Translate to the provider address"
-add chain=dstnat in-interface=link-starlink dst-address=192.168.101.1 action=dst-nat to-addresses=192.168.100.1 comment="Dish page: stand-in address"
+add chain=dstnat in-interface=link-xfinity dst-address=192.168.101.1 action=dst-nat to-addresses=192.168.100.1 comment="Modem page: stand-in address"
 ```
 
 ### One provider for each link
@@ -345,7 +345,7 @@ add chain=dstnat in-interface=link-starlink dst-address=192.168.101.1 action=dst
    add comment=dish-status dst-address=192.168.100.1/32 gateway=wan-starlink routing-table=to-starlink
    ```
 
-   Both devices use `192.168.100.1`, so the dish gets a stand-in address. See [Management pages](#management-pages).
+   Both devices use `192.168.100.1`, so the modem gets a stand-in address. See [Management pages](#management-pages).
 
 4. Set the clock, so that log times are right:
 
@@ -429,7 +429,8 @@ Starlink's current setup guide for the Standard 4 shows a smaller router and a s
 **Management pages**
 
 - [ ] From the management VLAN, both addresses in [Management pages](#management-pages) open.
-- [ ] From another VLAN, neither opens.
+- [ ] On your own Wi-Fi, the Starlink app shows the dish as connected.
+- [ ] From a VLAN that should not have access, neither address opens.
 
 **Security**
 
@@ -448,18 +449,18 @@ Copy both from **Files** to a private place. **Never commit either to this repos
 
 ## Management pages
 
-The modem and the dish both use `192.168.100.1`, and neither can be changed. The dish keeps that address in bypass mode. So the modem keeps its real address, and the MikroTik gives the dish a stand-in:
+The modem and the dish both use `192.168.100.1`, and that cannot be changed on either device. The dish keeps it in bypass mode. The Starlink app looks for the dish at that address, so the dish keeps it, and the MikroTik gives the modem a stand-in:
 
 | Device | Open | Must leave OPNsense by |
 | --- | --- | --- |
-| S34 modem | `http://192.168.100.1` | WAN (Xfinity) |
-| Starlink dish | `http://192.168.101.1` | WAN2 (Starlink) |
+| Starlink dish, and the Starlink app | `http://192.168.100.1` | WAN2 (Starlink) |
+| S34 modem | `http://192.168.101.1` | WAN (Xfinity) |
 
-- **OPNsense needs a static route and a firewall rule for each,** so that each page uses the right link and only the management VLAN can open it. See **Reach the modem and Starlink pages** in Step 9 of the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
-- **The CARP addresses do not need to be in `192.168.100.0/24`.** The devices only see the MikroTik's own provider address, and it does the routing.
-- **The Starlink app looks for the dish at `192.168.100.1`,** so on your own Wi-Fi it reaches the modem instead. Some features may show the dish as disconnected. The app can still show statistics through your Starlink account.
+- **OPNsense needs a static route and a firewall rule for each,** so that each page uses the right link. The modem should open only from the management VLAN. The dish must also be reachable from the VLAN your phone is on. See **Reach the modem and Starlink pages** in Step 9 of the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+- **The app needs more than the web page's port.** Owners report that it uses TCP 9200 and 9201 as well as 80. Starlink's own documentation could not be read to confirm this.
+- **The CARP addresses do not need to be in either network.** The devices only see the MikroTik's own provider address, and it does the routing.
 
-**If the dish's page does not open,** first check it with a laptop connected directly to the Starlink router. Other owners reach it in bypass mode with a route like the one in Step 5, but the stand-in address has only been tested in the virtual router.
+**If the modem's page does not open at `192.168.101.1`,** it may be redirecting to its real address, or refusing the stand-in name. Connect a laptop directly to the modem instead. The stand-in has only been tested in the virtual router.
 
 ## Publishing a game server
 
