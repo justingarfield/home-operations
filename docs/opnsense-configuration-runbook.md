@@ -150,7 +150,14 @@ Go to **Interfaces → Assignments** and compare them with the target layout.
 
 ## Step 4b: Internet connections
 
-Xfinity is the main connection, and Starlink takes over when Xfinity is down. Both reach the firewall through one cable from the MikroTik switch to `igc0`, each on its own tagged VLAN. The modem, Starlink and switch have their own runbook, which also sets the two VLAN tags.
+Xfinity is the main connection, and Starlink takes over when Xfinity is down. Both reach the firewall through one cable from the MikroTik switch to `igc0`, each on its own tagged VLAN. The modem, Starlink and switch are covered in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md).
+
+| Connection | VLAN tag |
+| --- | --- |
+| Xfinity | `901` |
+| Starlink | `902` |
+
+These tags exist only between the switch and `igc0`. Check that neither is used for an internal VLAN.
 
 ### Order of the interfaces
 
@@ -166,13 +173,14 @@ Xfinity is the main connection, and Starlink takes over when Xfinity is down. Bo
 
 ### Create the two WAN interfaces
 
-1. In **Interfaces → Devices → VLAN**, add two entries with **Parent** `igc0`: one with the Xfinity tag and one with the Starlink tag. These tags must not be used for internal VLANs. Select **Apply**.
+1. In **Interfaces → Devices → VLAN**, add two entries with **Parent** `igc0`: one with tag `901`, described as Xfinity, and one with tag `902`, described as Starlink. Select **Apply**.
 2. In **Interfaces → Assignments**, add the Starlink VLAN with the description `WAN2`:
 
    | Option | Value |
    | --- | --- |
    | Enabled, Lock | On |
    | IPv4 Configuration Type | DHCP |
+   | Reject Leases From | `192.168.100.1`, so that WAN2 ignores the temporary address the dish can hand out while it is offline |
    | IPv6 Configuration Type | None |
    | Block private networks, Block bogon networks | On |
 
@@ -208,7 +216,7 @@ This is all that failover needs. The rules in Step 9 stay as they are, with **Ga
 - [ ] Unplug the Xfinity modem from the switch. Starlink becomes active, and `netstat -rn -f inet` in the shell shows its gateway as the default. After Step 9, test from a device on a VLAN too.
 - [ ] Plug the modem back in. Xfinity becomes active again.
 
-**The modem and the Starlink dish may both use `192.168.100.1` for their status pages.** By default, that address goes out over the active connection. Use Starlink's app for the dish.
+**The modem and the Starlink dish both use `192.168.100.1` for their status pages,** so OPNsense can reach only one of them at a time. By default, that is the one on the active connection. Use Starlink's app for the dish.
 
 ## Step 5: LACP bond
 
