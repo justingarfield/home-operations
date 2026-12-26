@@ -494,12 +494,12 @@ Each VLAN also needs its network in the `internal_networks` alias from Step 4b, 
 
 ### Reach the modem and Starlink pages
 
-Both devices use `192.168.100.1`, so the router gives the dish a second address. Only the management network should reach them:
+Both devices use `192.168.100.1`. The dish keeps that address, because the Starlink app looks for it there. The router gives the modem a stand-in address instead:
 
-| Page | Address | Connection |
-| --- | --- | --- |
-| Cable modem | `http://192.168.100.1` | Xfinity only |
-| Starlink dish | `http://192.168.101.1` | Starlink only |
+| Device | Address | Connection | Who may reach it |
+| --- | --- | --- | --- |
+| Starlink dish | `http://192.168.100.1`, and the Starlink app | Starlink only | The management network, and the VLAN your phone is on |
+| Cable modem | `http://192.168.101.1` | Xfinity only | The management network |
 
 **Do not use `192.168.100.0/24` or `192.168.101.0/24` for an internal network.**
 
@@ -507,22 +507,24 @@ Both devices use `192.168.100.1`, so the router gives the dish a second address.
 
    | Network Address | Gateway |
    | --- | --- |
-   | `192.168.100.1/32` | `XFINITY` |
-   | `192.168.101.1/32` | `STARLINK` |
+   | `192.168.100.1/32` | `STARLINK` |
+   | `192.168.101.1/32` | `XFINITY` |
 
-2. Check that the management network is in the `internal_networks` alias.
+2. Check that the management network and the phone's VLAN are in the `internal_networks` alias.
 3. In **Firewall → Rules**, add these for the management interface (LAN), above any rule that blocks private networks or sets a gateway:
 
    | Action | Source | Destination | Port | Gateway |
    | --- | --- | --- | --- | --- |
-   | Pass | LAN net | `192.168.100.1` | TCP 80 and 443 | Default |
-   | Pass | LAN net | `192.168.101.1` | TCP 80 | Default |
+   | Pass | LAN net | `192.168.100.1` | TCP 80, 9200 and 9201 | Default |
+   | Pass | LAN net | `192.168.101.1` | TCP 80 and 443 | Default |
 
    **Leave the gateway at the default.** The routes already choose the connection, and a gateway here could make the rule disappear during an outage if **Skip rules when gateway is down** is on.
 
-The VLANs stay locked out, because their rule 5 blocks both addresses.
+4. For the Starlink app, add the first of these rules to the VLAN your phone is on, as an exception (rule 4), with that VLAN's network as the source. To limit it to certain phones, use their fixed addresses instead.
 
-**Check:** open both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because replies go to the shared address.
+The app uses ports 9200 and 9201, according to community reports rather than Starlink's documentation. All other VLANs stay locked out, because their rule 5 blocks both addresses.
+
+**Check:** open the app on your phone while it is on Wi-Fi, and both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because replies go to the shared address.
 
 ### Publish a game server
 
