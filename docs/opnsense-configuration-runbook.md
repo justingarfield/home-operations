@@ -16,7 +16,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 2. Firmware update, then a snapshot | Done | |
 | 3. Reboot to clear the old LAN address | Done | |
 | 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization with a `/29` address. The other assignments and the address plan are still to confirm | |
-| 4b. Internet connections | | |
+| 4b. Internet connection | Waiting for the MikroTik router | |
 | 5. LACP bond | | |
 | 6. VLANs | | |
 | 7. Management access | In progress: administrator created, root disabled. Console access still to confirm | |
@@ -28,7 +28,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 
 Steps 1 to 3 and parts of Steps 4, 7 and 12 have been carried out. The rest is the plan, checked against the OPNsense 26.7 documentation and source code but not yet tried on these servers.
 
-**How the two firewalls work together:** the primary is always on. The secondary is off, and is started by hand for maintenance or when the primary fails. See [If the primary fails](#if-the-primary-fails).
+**How the two firewalls work together:** the primary is always on. The secondary is off, and is started by hand for maintenance or when the primary fails. While both are on, CARP moves the shared addresses between them, so either one can carry all traffic, including the internet connection. While the secondary is off, nothing takes over by itself. See [Changes and upgrades](#changes-and-upgrades) and [If the primary fails](#if-the-primary-fails).
 
 ## Before you start
 
@@ -91,10 +91,10 @@ If the update included a new base system, refresh the boot loader on both disks 
 
 | Port | Use | Assigned in OPNsense |
 | --- | --- | --- |
-| `igc0` (2.5 Gbps) | Both internet connections, through the MikroTik switch as two tagged VLANs | WAN is the Xfinity VLAN, WAN2 is the Starlink VLAN. Not `igc0` itself, once Step 4b is done |
+| `igc0` (2.5 Gbps) | Internet, through the MikroTik router. One untagged network | WAN |
 | 4 × SFP+, starting at `ixl0` | LACP bond `lagg0`, carrying the VLANs as tagged traffic | No. Neither the ports nor `lagg0` itself |
 | `bge0` (1 Gbps) | Management, on an untagged switch port | LAN, renamed to MGMT |
-| `bge1` (1 Gbps) | Direct cable to the other firewall, for copying settings | Synchronization |
+| `bge1` (1 Gbps) | Direct cable to the other firewall, for copying settings and live connections | Synchronization |
 
 Management belongs on the interface OPNsense calls **LAN** because the automatic anti-lockout rule, which always allows the web interface and SSH, applies to LAN when it exists. You can change the description to MGMT; the rule follows the interface, not its name.
 
@@ -110,7 +110,7 @@ Each VLAN needs three addresses. Devices always use the shared one as their gate
 | `.2` | Primary's own address |
 | `.3` | Secondary's own address |
 
-The separate addresses let both firewalls be on at once during maintenance without a conflict. The management network needs only `.2` and `.3`, unless the firewalls are also its gateway.
+The separate addresses let both firewalls be on at once during maintenance without a conflict. The WAN network follows a slightly different pattern, shown in Step 4b. The management network needs only `.2` and `.3`, unless the firewalls are also its gateway.
 
 Copy this worksheet to a private place and fill it in there:
 
@@ -146,77 +146,107 @@ Go to **Interfaces → Assignments** and compare them with the target layout.
 
 **Avoid the console's 1) Assign interfaces from here on.** It removes every optional interface you do not enter again, sets WAN back to DHCP, and clears all bonds or VLANs if you answer yes to those questions. Use the web interface instead, and keep the console for emergencies.
 
-**Check:** WAN is `igc0` (until Step 4b moves it to the Xfinity VLAN), LAN is `bge0`, Synchronization is `bge1`, and no `ixl` port or `lagg0` is assigned.
+**Check:** WAN is `igc0`, LAN is `bge0`, Synchronization is `bge1`, and no `ixl` port or `lagg0` is assigned.
 
-## Step 4b: Internet connections
+## Step 4b: Internet connection
 
-Xfinity is the main connection, and Starlink takes over when Xfinity is down. Both reach the firewall through one cable from the MikroTik switch to `igc0`, each on its own tagged VLAN. The modem, Starlink and switch are covered in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md).
+The MikroTik is a router in front of both firewalls. It holds the addresses from Xfinity and Starlink, and switches between the two providers. The firewalls see one internet connection, on a small private network that all three share. Its setup is in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md).
 
-| Connection | VLAN tag |
+This is what lets CARP work on WAN. Each provider gives out one address by DHCP, which two running firewalls cannot share. A private network has room for an address for each firewall and a shared one that moves between them.
+
+| Address (example) | Use |
 | --- | --- |
-| Xfinity | `901` |
-| Starlink | `902` |
+| `172.31.255.1/29` | MikroTik router, the gateway for both firewalls |
+| `172.31.255.2/29` | Primary's own WAN address |
+| `172.31.255.3/29` | Secondary's own WAN address |
+| `172.31.255.4/29` | Shared WAN address (CARP), VHID 1 |
 
-These tags exist only between the switch and `igc0`. Check that neither is used for an internal VLAN.
+These are examples. Choose a network that does not overlap any of your internal ones, and record the real addresses privately.
+
+**Both WAN cables stay plugged in at all times.**
+
+### If you already followed the earlier version of this step
+
+An earlier version put Xfinity and Starlink on two tagged VLANs. On each firewall where you set that up:
+
+1. Set the **Device** of WAN back to `igc0`.
+2. In **Interfaces → Assignments**, remove `WAN2`. **If you have already added internal VLANs after it, stop:** their numbers must match on both firewalls, so either leave `WAN2` in place but disabled on both, or remove and add the later interfaces again.
+3. In **Interfaces → Devices → VLAN**, delete the entries for tags `901` and `902`.
+4. In **System → Settings → General**, turn off **Gateway switching**.
 
 ### Order of the interfaces
 
 | Identifier | Interface |
 | --- | --- |
-| `wan` | Xfinity |
+| `wan` | Internet, `igc0` |
 | `lan` | Management, `bge0` |
 | `opt1` | Synchronization, `bge1` |
-| `opt2` | Starlink (WAN2) |
-| `opt3` onwards | The internal VLANs from Step 6 |
+| `opt2` onwards | The internal VLANs from Step 6 |
 
-**Add Starlink before any internal VLAN, on both firewalls,** even if the dish or switch is not ready. It then holds `opt2`, and the rules copied between the firewalls keep fitting.
+### Set up WAN
 
-### Create the two WAN interfaces
+**Wait until the MikroTik router is working.** This change cuts off the firewall's internet connection if the router is not there yet. Management is on another port, so you stay connected to the web interface.
 
-1. In **Interfaces → Devices → VLAN**, add two entries with **Parent** `igc0`: one with tag `901`, described as Xfinity, and one with tag `902`, described as Starlink. Select **Apply**.
-2. In **Interfaces → Assignments**, add the Starlink VLAN with the description `WAN2`:
+1. In **System → Gateways → Configuration**, add a gateway:
 
    | Option | Value |
    | --- | --- |
-   | Enabled, Lock | On |
-   | IPv4 Configuration Type | DHCP |
-   | Reject Leases From | `192.168.100.1`, so that WAN2 ignores the temporary address the dish can hand out while it is offline |
+   | Name | `WAN_ROUTER` |
+   | Interface | WAN |
+   | Address Family | IPv4 |
+   | IP Address | The router's address, `172.31.255.1` in the example |
+   | Upstream Gateway | On |
+
+2. Edit WAN:
+
+   | Option | Value |
+   | --- | --- |
+   | Device | `igc0` |
+   | IPv4 Configuration Type | Static IPv4 |
+   | IPv4 address | This firewall's own address, with `/29` |
+   | IPv4 gateway rules | `WAN_ROUTER` |
    | IPv6 Configuration Type | None |
-   | Block private networks, Block bogon networks | On |
+   | Block private networks, Block bogon networks | **Off,** because WAN is now a private network |
 
-3. **Once the switch is configured,** edit WAN and change its **Device** from `igc0` to the Xfinity VLAN. Until the switch sends that tag, this would cut off the internet connection. Management is on another port, so you stay connected to the web interface.
+3. In **System → Gateways → Configuration**, delete any gateway left over from the DHCP setup.
+4. In **Interfaces → Virtual IPs → Settings**, add the shared WAN address:
 
-**Check:** both interfaces have an address in **Interfaces → Overview**. Starlink's normally starts with `100.64` to `100.127`, because Starlink shares public addresses between customers. Connections from the internet to your network therefore only work over Xfinity.
+   | Option | Value |
+   | --- | --- |
+   | Mode | CARP |
+   | Interface | WAN |
+   | Network / Address | The shared address, with `/29` |
+   | Password | A random password, the same on both firewalls. Store it privately |
+   | VHID Group | `1` |
+   | Advbase | `1` |
+   | Advskew | `0` on the primary, `100` on the secondary |
 
-Leave IPv6 off on both connections, and on LAN if it tracks WAN, until failover works for IPv4. Each provider hands out different IPv6 networks, so failover would change the addresses of every device.
+OPNsense allows the CARP messages by itself, so WAN needs no rule for them.
 
-### Failover
+**Check:** from the shell, `ping 172.31.255.1` and `ping 1.1.1.1` both get answers. **Interfaces → Virtual IPs → Status** shows the shared address as MASTER while this is the only firewall on.
 
-1. In **System → Gateways → Configuration**, edit the two IPv4 gateways, which OPNsense created automatically:
+### Outbound address translation
 
-   | Option | Xfinity | Starlink |
-   | --- | --- | --- |
-   | Upstream Gateway | On | On |
-   | Priority (lower is preferred) | `253` | `254` |
-   | Disable Gateway Monitoring | **Off.** It is on by default, and failover does not work without monitoring | **Off** |
-   | Monitor IP | `8.8.8.8` | `8.8.4.4` |
-   | Failover States | On, so that connections restart on Starlink straight away | Off |
-   | Failback States | Off | On, so that connections return to Xfinity |
+Traffic from internal networks must leave with the **shared** WAN address. OPNsense normally uses the firewall's own one, and connections would then break whenever the other firewall takes over.
 
-   Each monitor address is reached only through its own connection. Do not use either one as a DNS server.
-2. In **System → Settings → General**, turn on **Gateway switching**.
+1. In **Firewall → Aliases**, add `internal_networks`, with type **Network(s)**. List each internal network that needs internet access, one by one.
 
-This is all that failover needs. The rules in Step 9 stay as they are, with **Gateway** left at the default.
+   **Do not use broad ranges such as `172.16.0.0/12` here.** They can include the WAN network itself. The firewall's own traffic would then use the shared address too, and the backup firewall could not download updates.
+2. In **Firewall → NAT → Source NAT**, choose **Manual** rule generation and add this rule:
 
-**Gateway groups are optional.** They are for sending particular networks over a particular connection, or for sharing traffic between both. You create one in **System → Gateways → Group** and select it as the **Gateway** in a firewall rule. Such a rule skips normal routing, so it must come after the rules that allow DNS and access to other VLANs.
+   | Option | Value |
+   | --- | --- |
+   | Interface | WAN |
+   | Version, protocol | IPv4, any |
+   | Source Address | `internal_networks` |
+   | Destination Address | any |
+   | Translate Source IP | The shared WAN address, `172.31.255.4` in the example |
 
-**Check:**
+**With manual rules, a new VLAN has no internet access until you add its network to `internal_networks`.**
 
-- [ ] **System → Gateways → Configuration** shows both gateways online, with Xfinity marked **(active)**.
-- [ ] Unplug the Xfinity modem from the switch. Starlink becomes active, and `netstat -rn -f inet` in the shell shows its gateway as the default. After Step 9, test from a device on a VLAN too.
-- [ ] Plug the modem back in. Xfinity becomes active again.
+**Check:** after Step 9, open a website from a device on a VLAN. **Firewall → Diagnostics → States** shows its connection leaving with the shared address.
 
-**The modem and the Starlink dish both use `192.168.100.1` for their status pages,** so OPNsense can reach only one of them at a time. By default, that is the one on the active connection. Use Starlink's app for the dish.
+**Traffic is translated twice,** once here and once on the router. Ordinary browsing and streaming are not affected. To publish a service, forward its port on the router to the shared WAN address, and again in **Firewall → NAT → Destination NAT**, with the shared WAN address as the destination. Starlink normally accepts no incoming connections at all.
 
 ## Step 5: LACP bond
 
@@ -267,11 +297,11 @@ For each VLAN in the worksheet:
    | Interface | The VLAN |
    | Network / Address | The `.1` address, with the same prefix length as the interface |
    | Password | A random password, the same on both firewalls. Store it privately |
-   | VHID Group | A number from 1 to 255, different for each VLAN and the same on both firewalls |
+   | VHID Group | A number from 1 to 255, different for each VLAN and the same on both firewalls. WAN already uses 1 |
    | Advbase | `1` |
    | Advskew | `0` on the primary, `100` on the secondary. The lower number wins when both are on |
 
-Create and test one VLAN before adding the rest. **Create them in the same order on both firewalls.** OPNsense numbers them `opt1`, `opt2` and so on, and settings copied between the two only fit if those numbers match.
+Create and test one VLAN before adding the rest. **Create them in the same order on both firewalls.** OPNsense numbers them `opt2`, `opt3` and so on, after Synchronization, and settings copied between the two only fit if those numbers match.
 
 **Check:** a device with a static address in the VLAN appears in **Interfaces → Diagnostics → ARP Table** on the right interface after you ping the firewall from it. The ping itself fails until Step 9, because a new interface has no rules allowing traffic in. **Interfaces → Virtual IPs → Status** shows the shared address as MASTER while this is the only firewall on.
 
@@ -348,14 +378,12 @@ A new VLAN interface has no rules, so everything its devices send is blocked. On
 
 ### Synchronization
 
-In **Firewall → Rules**, add this rule for the Synchronization interface **on both firewalls**. Copying the rules in Step 12 replaces the secondary's with the primary's, so a rule that exists only on the secondary would disappear.
+In **Firewall → Rules**, add these two rules for the Synchronization interface **on both firewalls**. Copying the rules in Step 12 replaces the secondary's with the primary's, so a rule that exists only on the secondary would disappear.
 
-| Option | Value |
-| --- | --- |
-| Action, direction | Pass, in |
-| Protocol | TCP |
-| Source | Synchronization net |
-| Destination, port | This Firewall, 443 (or the web interface port, if you changed it) |
+| Action, direction | Protocol | Source | Destination and port | Purpose |
+| --- | --- | --- | --- | --- |
+| Pass, in | TCP | Synchronization net | This Firewall, 443 (or the web interface port, if you changed it) | Copying settings |
+| Pass, in | PFSYNC | Synchronization net | Any | Copying live connections |
 
 ### VLANs
 
@@ -372,11 +400,11 @@ The first matching rule wins. In **Firewall → Rules**, add these for each VLAN
 
 For rule 5, first create the alias in **Firewall → Aliases**, with type **Network(s)** and the contents `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`.
 
-Rule 3 matters because rule 6 would otherwise let every VLAN reach the web interface on the firewall's other addresses, including its public one.
+Rule 3 matters because rule 6 would otherwise let every VLAN reach the web interface on the firewall's other addresses, including its WAN ones.
 
 These rules are for IPv4. If you turn on IPv6 for a VLAN, it needs equivalent rules, because rule 5 does not match IPv6 addresses.
 
-Outbound address translation (NAT) is automatic by default and covers new VLANs. You can see it in **Firewall → NAT → Source NAT**.
+Each VLAN also needs its network in the `internal_networks` alias from Step 4b, or it has no internet access.
 
 **Check from a device on each VLAN:**
 
@@ -440,46 +468,92 @@ The primary logs in to the secondary to copy settings across, so the account mus
 
 **Protect this password like an administrator's.** The account cannot open the normal web pages, but its one privilege lets it replace most of the firewall's settings, including user accounts. The primary's configuration backups contain the password, which is another reason to encrypt them.
 
-The separate pfsync feature, which copies live connections, does not log in and does not use this account.
+Copying live connections (pfsync) does not log in and does not use this account.
 
 ### Connect them
 
-Do this once both firewalls have passed Step 11, and both have the Synchronization rule from Step 9. Each firewall has its own cable to its own port on the MikroTik switch. **The secondary's cable stays plugged in at the switch but unplugged from `igc0` whenever the primary is on.** Otherwise both firewalls ask the modem and Starlink for an address, and the secondary could take the one the primary needs. This assumes each provider gives you one address.
+Do this once both firewalls have passed Step 11, and both have the Synchronization rules from Step 9.
 
-1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that VLAN. Shut the secondary down and check the switch.
-2. On the **primary only**, go to **System → High Availability → Settings**. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port. Leave **Synchronize all states via** unset, because it only helps when both firewalls are always on.
-3. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary.
+1. Start the secondary, enter its passphrase, and check **Interfaces → Virtual IPs → Status** on both. **Check:** every shared address, including WAN, is MASTER on the primary and BACKUP on the secondary. If both say MASTER, they cannot see each other on that network. Shut the secondary down and check the switch or router.
+2. **On both firewalls,** go to **System → High Availability → Settings** and turn on the copying of live connections:
 
-**Never enter synchronization settings on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
+   | Option | Primary | Secondary |
+   | --- | --- | --- |
+   | Synchronize all states via | Synchronization | Synchronization |
+   | Sync compatibility | OPNsense 26.7 or above | The same |
+   | Synchronize Peer IP | The secondary's Synchronization address | The primary's Synchronization address |
+   | Disable preempt (advanced) | Off | Off |
 
-### Routine maintenance
+   With **Disable preempt** off, all shared addresses move together.
+3. **On the primary only,** fill in the rest of the same page. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs and Unbound DNS. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port.
+4. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary, and its shared addresses have Advskew `100`. OPNsense adds 100 to the primary's number when it copies them.
 
-1. Start the secondary with its `igc0` cable unplugged, and enter the passphrase.
-2. Make changes on the primary, then synchronize.
-3. Update the secondary's firmware. It needs internet access through the primary for this. **Not yet tested:** in **System → Gateways → Configuration** on the secondary, add a gateway on MGMT with the primary's management address, **Upstream Gateway** off, and a higher **Priority** number than both internet gateways.
-4. Run `zpool scrub zroot`, download a fresh configuration backup, and shut the secondary down.
+**Never fill in Synchronize Config on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
+
+### Test the failover
+
+Do this at a quiet time, with both firewalls on.
+
+1. From a device on a VLAN, start a long download or a video call, and a continuous ping to `1.1.1.1`.
+2. On the primary, in **Interfaces → Virtual IPs → Status**, select **Enter Persistent CARP Maintenance Mode**.
+3. **Check:** every shared address is MASTER on the secondary, the ping misses a few replies at most, and the download continues.
+4. On the primary, select **Leave Persistent CARP Maintenance Mode**. **Check:** every shared address returns to the primary, and the download still continues.
+
+If the internet stops but the addresses moved, check that Source NAT uses the shared WAN address on both firewalls. If only existing connections drop, check the PFSYNC rule and the peer addresses.
+
+## Changes and upgrades
 
 Do this regularly. The secondary can only replace the primary with the settings and firmware it last received.
 
+### Start the secondary
+
+1. Turn it on and enter its encryption passphrase at the console.
+2. In **Interfaces → Virtual IPs → Status**, check that every shared address is BACKUP on the secondary and MASTER on the primary.
+
+### Change settings
+
+1. Make the change on the primary and test it.
+2. In **System → High Availability → Status** on the primary, synchronize. If the change was to an interface, VLAN or the bond, make it on the secondary by hand.
+
+### Upgrade the firmware
+
+The firewall being updated is never the one carrying traffic. Each one downloads updates through its own WAN address, so this also works while it is the backup. **Every reboot stops at the encryption passphrase, so stay near the console.**
+
+1. On the primary, synchronize the settings.
+2. **Secondary first:** create a snapshot in **System → Snapshots**, install the updates, and enter the passphrase when it restarts. Check that it is BACKUP again for every address.
+3. On the primary, select **Enter Persistent CARP Maintenance Mode** in **Interfaces → Virtual IPs → Status**. The secondary takes over.
+4. Test on the secondary: internet access, DNS, a new DHCP lease and access between VLANs. **If something is wrong,** select **Leave Persistent CARP Maintenance Mode** on the primary, which is still on the old version, and go back to the secondary's snapshot.
+5. **Then the primary:** create a snapshot, install the updates, and enter the passphrase. Maintenance mode survives the restart, so it comes back as BACKUP.
+6. Check the primary, then select **Leave Persistent CARP Maintenance Mode**. It takes over again.
+7. Check that both show the same version, and synchronize once more.
+
+Between steps 2 and 5 the versions differ. After a major upgrade, connections may not carry over from one to the other. If that happens, devices only have to reconnect.
+
+### Shut the secondary down
+
+1. Run `zpool scrub zroot`, and wait until `zpool status zroot` shows that it finished without errors.
+2. Download a fresh configuration backup.
+3. Check that the primary is MASTER for every address and that maintenance mode is off, then shut the secondary down.
+
 ## If the primary fails
 
-The network is down until you finish these steps, so keep a printed copy with the servers.
+**If the secondary is already on,** it takes over by itself. Go to step 3.
+
+**If it is off,** the network is down until you finish these steps, so keep a printed copy with the servers. No cable has to move, and the modem and router need no restart.
 
 1. **Turn the primary off completely**, so that it cannot come back halfway through.
-2. Plug the secondary's own cable from the MikroTik switch into its `igc0`. It carries both connections, so nothing has to move from the primary.
-3. Turn on the secondary and enter its encryption passphrase at the console. If you need the console menu, log in as your administrator and run `sudo /usr/local/sbin/opnsense-shell`.
-4. In **Interfaces → Virtual IPs → Status**, check that every shared address is MASTER.
-5. Check that WAN and WAN2 have addresses in **Interfaces → Overview**. If one does not, restart that provider's equipment. Cable modems often only accept the device they saw first after starting, so expect to restart the Xfinity modem.
-6. Test the internet from a device on a VLAN. Existing connections drop, but devices do not need new settings.
+2. Turn on the secondary and enter its encryption passphrase at the console. If you need the console menu, log in as your administrator and run `sudo /usr/local/sbin/opnsense-shell`.
+3. In **Interfaces → Virtual IPs → Status**, check that every shared address is MASTER, including WAN.
+4. Test the internet from a device on a VLAN. Connections that were open when the primary failed drop if the secondary was off. Devices do not need new settings.
 
 ### Going back to the primary
 
-1. Shut the secondary down.
-2. Unplug the cable from the secondary's `igc0`.
-3. Turn on the primary, enter its passphrase and repeat the checks above, restarting the modem if needed.
-4. Make any changes you made on the secondary again on the primary. The next synchronization overwrites them.
+**The primary takes over by itself as soon as it has started,** with the settings it had when it failed.
 
-**Do not start the primary while the secondary is in charge.** It takes over the shared addresses straight away, and both firewalls compete for the internet connections.
+1. If the primary may still be faulty, or was reinstalled, unplug its WAN and SFP+ cables before you turn it on, and check it over its management port first. Plug them back in once it is ready to take over.
+2. Leave the secondary on. Turn on the primary, enter its passphrase and check that every shared address returns to it.
+3. Make any changes you made on the secondary again on the primary. The next synchronization overwrites them.
+4. Synchronize, then shut the secondary down.
 
 **Test the whole takeover once, at a quiet time,** before relying on it.
 
@@ -487,11 +561,12 @@ The network is down until you finish these steps, so keep a printed copy with th
 
 - [Setup wizard](https://docs.opnsense.org/manual/wizard.html), [VLAN and LAGG setup](https://docs.opnsense.org/manual/how-tos/vlan_and_lagg.html), [devices](https://docs.opnsense.org/manual/other-interfaces.html) and [interface settings](https://docs.opnsense.org/manual/interfaces_settings.html)
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
-- [Two internet connections](https://docs.opnsense.org/manual/how-tos/multiwan.html) and [gateways](https://docs.opnsense.org/manual/gateways.html)
-- [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html)
+- [Gateways](https://docs.opnsense.org/manual/gateways.html) and [address translation](https://docs.opnsense.org/manual/nat.html)
+- [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html), including the shared address for outbound traffic and the upgrade order
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
 - OPNsense 26.7 kernel source: [handling of 169.254 addresses](https://github.com/opnsense/src/blob/stable/26.7/sys/netinet/ip_input.c)
 - OPNsense 26.7 source for the sync account: [login check](https://github.com/opnsense/core/blob/stable/26.7/src/www/xmlrpc.php), [privilege definition](https://github.com/opnsense/core/blob/stable/26.7/src/opnsense/mvc/app/models/OPNsense/Core/ACL/ACL.xml) and [what a sync may change](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/xmlrpc/legacy.inc)
+- OPNsense 26.7 source for high availability: [the higher Advskew on the secondary](https://github.com/opnsense/core/blob/stable/26.7/src/etc/rc.filter_synchronize) and [the automatic CARP rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc)
 - [Root password reset](https://docs.opnsense.org/troubleshooting/password_reset.html)
 - [Dnsmasq with two firewalls](https://docs.opnsense.org/manual/dnsmasq.html): separate ranges and the reply delay
 - The address plan, the manual takeover steps, the firewall rule set and the switch advice beyond the VLAN guide are general practice, not taken from OPNsense's documentation
