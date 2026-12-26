@@ -246,7 +246,7 @@ Traffic from internal networks must leave with the **shared** WAN address. OPNse
 
 **Check:** after Step 9, open a website from a device on a VLAN. **Firewall → Diagnostics → States** shows its connection leaving with the shared address.
 
-**Traffic is translated twice,** once here and once on the router. Ordinary browsing and streaming are not affected. To publish a service, forward its port on the router to the shared WAN address, and again in **Firewall → NAT → Destination NAT**, with the shared WAN address as the destination. Starlink normally accepts no incoming connections at all.
+**Traffic is translated twice,** once here and once on the router. Ordinary browsing and streaming are not affected. To let people reach a server from the internet, see [Publish a game server](#publish-a-game-server).
 
 ## Step 5: LACP bond
 
@@ -414,11 +414,36 @@ Each VLAN also needs its network in the `internal_networks` alias from Step 4b, 
 
 **Firewall → Log Files → Live View** shows which rule allowed or blocked each attempt.
 
+### Publish a game server
+
+Only while you need it, and only after the VLAN rules above work. A port has to be opened twice: on the MikroTik router, as described in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md), and here.
+
+1. **Give game servers their own VLAN,** with the rules above. A server that is open to the internet is the most likely way in, and rule 5 then keeps an intruder away from your other networks. Do not add exceptions (rule 4) from this VLAN to the others.
+2. Give the server a fixed address in that VLAN, outside both DHCP ranges, with the shared `.1` address as its gateway.
+3. In **Firewall → NAT → Destination NAT**, add a rule:
+
+   | Option | Value |
+   | --- | --- |
+   | Interface | WAN |
+   | Version | IPv4 |
+   | Protocol, Destination Port | Exactly what the game's documentation lists |
+   | Destination Address | The **shared** WAN address, `172.31.255.4` in the example |
+   | Redirect Target IP | The server's address |
+   | Redirect Target Port | The same port |
+   | Firewall rule | Register rule. This adds the matching rule that lets the traffic in |
+
+4. On the primary, synchronize, so that the port also works while the secondary is in charge.
+
+**Check:** someone outside your network can join. Players reach the server over Xfinity only, so it is unreachable while the router is using Starlink. Inside your network, connect to the server's own address.
+
+**When you stop hosting,** disable the rule here and on the router, then synchronize.
+
 ## Step 10: Maintenance settings
 
 1. **Hardware offloading:** in **Interfaces → Settings**, leave the three **Disable hardware…** options ticked and **VLAN Hardware Filtering** disabled. These are the defaults, and OPNsense advises keeping them.
 2. **Disk scrub:** in **System → Settings → Cron**, add a monthly job with the command **ZFS pool scrub** and the parameter `zroot`. It runs only while the server is on, so on a server that is usually off, run `zpool scrub zroot` each time you start it for maintenance.
 3. **Time:** in **Services → Network Time → Status**, check that a server is selected. Wrong time breaks certificates and one-time passwords.
+4. **Connection limit:** in **Firewall → Settings → Advanced**, leave **Firewall Maximum States** empty. OPNsense then sets the limit from the amount of memory, and these servers have plenty. The help text beside the field shows the number. The MikroTik router keeps its own list of connections, and will reach its limits first.
 
 ## Step 11: Backup and final checks
 
