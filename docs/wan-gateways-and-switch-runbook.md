@@ -6,19 +6,19 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware. The router configuration in Steps 3 to 5 was run on a virtual RouterOS 7.24.8 with simulated providers. Addressing, translation, the firewall rules, provider failover, a published port and a restart all worked there. That test says nothing about speed, modules, CARP or the real providers.
+**Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware. The router configuration in Steps 3 to 5 was run on a virtual RouterOS 7.24.8 with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
 
-**Open decision:** run this on the CRS305 already owned, or on an RB5009. The configuration is the same for both. Only the port names in Step 3 differ.
+**Device:** a MikroTik RB5009UG+S+IN, ordered on December 26, 2026. The CRS305-1G-4S+IN already owned becomes the spare. The configuration is the same for both. Only the port names in Step 3 differ.
 
 ## Progress
 
 | Step | Status |
 | --- | --- |
-| 1. Choose the device and plan the cabling | |
+| 1. Plan the devices and cabling | RB5009 ordered |
 | 2. Prepare the MikroTik | |
 | 3. Secure it | |
 | 4. Connect the firewall side | |
-| 5. Firewall, internet connections and failover | |
+| 5. Firewall and internet connections | |
 | 6. Xfinity modem | |
 | 7. Starlink bypass mode | |
 | 8. Connect and test | |
@@ -28,10 +28,15 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 | Service | Equipment | Speed | Role |
 | --- | --- | --- | --- |
-| Xfinity | Arris SURFboard S34 | 1.2 Gbps down, 35 Mbps up | Main |
-| Starlink | Standard 4 dish with its Starlink router | Varies | Backup |
+| Xfinity | Arris SURFboard S34 | 1.2 Gbps down, 35 Mbps up | In use at the same time as Starlink |
+| Starlink | Standard 4 dish with its Starlink router | Varies | In use at the same time as Xfinity |
 
-Both firewalls run at the same time during changes, and hand over to each other with CARP. CARP needs a fixed address that both firewalls can share, but each provider gives out only one changing address. So the MikroTik holds both provider addresses, and the firewalls share a fixed address behind it:
+Two things shape this design:
+
+- **Both providers are in use at once.** OPNsense decides which traffic uses which provider, because it is the only device that sees the internal addresses.
+- **Both firewalls run at the same time during changes,** and hand over to each other with CARP. CARP needs a fixed address that both firewalls can share, but each provider gives out only one changing address.
+
+So the MikroTik holds both provider addresses and gives the firewalls a separate link for each provider. The two links share each firewall's one cable as VLANs:
 
 ```
 S34 modem -------- wan-xfinity  --+             +-- fw-primary   -- primary igc0
@@ -41,21 +46,34 @@ Starlink router -- wan-starlink --+             +-- fw-secondary -- secondary ig
 Management VLAN ------- mgmt -----------+
 ```
 
-### Link between the MikroTik and the firewalls
+### Links between the MikroTik and the firewalls
 
-| Address (example) | Held by |
+| | Xfinity link | Starlink link |
+| --- | --- | --- |
+| VLAN tag on `igc0` | 901 | 902 |
+| Interface in OPNsense | WAN | WAN2 |
+| Network (example) | `172.31.255.0/29` | `172.31.255.8/29` |
+| MikroTik, the gateway | `172.31.255.1` | `172.31.255.9` |
+| Primary | `172.31.255.2` | `172.31.255.10` |
+| Secondary | `172.31.255.3` | `172.31.255.11` |
+| CARP address, held by the active firewall | `172.31.255.4` | `172.31.255.12` |
+
+Every address is set by hand, and nothing on these cables is untagged. **The networks and tags are examples: they must not overlap any internal network or VLAN tag.** If you change them, change them here and in OPNsense, and record the real ones privately.
+
+**Who does what**
+
+| Job | Done by |
 | --- | --- |
-| `172.31.255.1` | MikroTik, the firewalls' only gateway |
-| `172.31.255.2` | Primary `igc0` |
-| `172.31.255.3` | Secondary `igc0` |
-| `172.31.255.4` | CARP address, held by whichever firewall is active |
+| Choosing a provider for each kind of traffic | OPNsense |
+| Noticing an outage and moving traffic to the other provider | OPNsense |
+| Sending each link out through its own provider, **and never the other** | MikroTik |
+| Provider addresses, and translation to them | MikroTik |
 
-The network is `172.31.255.0/29`, untagged, with every address set by hand. **It is an example: it must not overlap any internal network.** If you change it, change it here and in OPNsense, and record the real one privately.
-
+- **The MikroTik deliberately does not reroute.** If Xfinity fails, everything on the Xfinity link stops. That is how OPNsense notices the outage.
+- **OPNsense must test each provider with an address on the internet,** not the MikroTik's, which keeps answering during an outage. It uses `208.67.222.222` for Xfinity and `208.67.220.220` for Starlink. Do not use either as a DNS server.
 - **Both firewall cables stay plugged in.** A takeover needs no work on the MikroTik, no cable moves and no modem restart, because the providers only ever see the MikroTik.
-- **Traffic is translated twice.** OPNsense translates internal addresses to `.4`, and the MikroTik translates that to the provider's address. The MikroTik therefore never needs to know the internal networks.
-- **The MikroTik picks the provider.** OPNsense cannot see which one is in use.
-- **IPv6 is off** in this version, on both the MikroTik and the firewalls' WAN.
+- **Traffic is translated twice.** OPNsense translates internal addresses to the link's CARP address, and the MikroTik translates that to the provider's address.
+- **IPv6 is off** in this version, on both the MikroTik and the firewalls' WAN links.
 
 ### Keep it separate from the internal switch
 
@@ -64,23 +82,23 @@ The internal network runs on a MikroTik CRS326-24S+2Q+RM, which carries each fir
 - **Never connect a WAN or firewall port of this MikroTik to the CRS326.**
 - The only link to the internal network is `mgmt`, on an untagged port in the management VLAN. The MikroTik now routes, so **the firewall rules in Step 5 are what stop traffic crossing between `mgmt` and the internet.** Test that in Step 8.
 
-## Step 1: Choose the device and plan the cabling
+## Step 1: Plan the devices and cabling
 
 | | RB5009UG+S+IN | CRS305-1G-4S+IN |
 | --- | --- | --- |
-| Status | Would need buying. List price $219 | Already owned |
+| Role | **Main router** | Spare |
 | Built as | A router | A switch that can route slowly |
 | MikroTik's routing test, 25 filter rules, large packets | 9,366 Mbps | 787 Mbps |
 | Same test, medium (512-byte) packets | 3,096 Mbps | 270 Mbps |
 | Fit for 1.2 Gbps Xfinity | Yes, with plenty to spare | **No.** Expect well under 1 Gbps. One forum user estimates about 800 Mbps at full load |
 
-**Recommended: the RB5009.** The CRS305 works as a start, and afterwards makes a ready-made spare.
+The spare keeps the house online if the RB5009 fails, but not at full speed.
 
 These tests do not include address translation, so real speeds will be lower on both.
 
 ### Port layout
 
-| Name used below | Connects to | RB5009 port | CRS305 port |
+| Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
 | `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus3` |
 | `wan-starlink` | Starlink router, either LAN port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
@@ -88,17 +106,17 @@ These tests do not include address translation, so real speeds will be lower on 
 | `fw-secondary` | Secondary `igc0` | `ether3` (1 Gbps) | `sfp-sfpplus4` |
 | `mgmt` | Access (untagged) port in the management VLAN, on the internal network | `ether8` (1 Gbps) | `ether1` |
 
-- On the RB5009, Xfinity is limited to about 940 Mbps while the secondary is active. That only applies during changes or a failure.
+- On the RB5009, both providers share about 940 Mbps while the secondary is active. That only applies during changes or a failure.
 - Use Cat 5e or better.
 - Put the MikroTik, modem and Starlink router on the UPS with the firewalls.
 
 ### Copper modules
 
-The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. The CRS305 uses all four, and the RB5009 one.
+The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. The RB5009 needs one, for the primary. Leave the others with the spare, which would use all four.
 
 - **Not confirmed in either device.** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. If it does not work there, connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
 - **The MikroTik will probably show 10 Gbps** whatever the cable is doing, because the module picks the cable speed itself. Check the real speed at the other end.
-- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. **On the CRS305, four is well beyond that, so point a small fan at it from the start.**
+- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **If you ever run the CRS305 with all four, point a small fan at it.**
 
 To see each module's model, temperature and link:
 
@@ -166,7 +184,7 @@ Do this at a desk, with **only a laptop connected**, to the port that will becom
    set [find default-name=ether8] name=mgmt
    ```
 
-   CRS305:
+   Spare CRS305:
 
    ```
    /interface/ethernet
@@ -220,25 +238,38 @@ Do this at a desk, with **only a laptop connected**, to the port that will becom
 
 ## Step 4: Connect the firewall side
 
-Join the two firewall ports into one network, so that CARP messages pass between the firewalls:
+Join the two firewall ports, so that CARP messages pass between the firewalls, and create the two links on top:
 
 ```
 /interface/bridge
-add name=bridge-fw protocol-mode=none igmp-snooping=no
+add name=bridge-fw protocol-mode=none igmp-snooping=no frame-types=admit-only-vlan-tagged vlan-filtering=no
 /interface/bridge/port
-add bridge=bridge-fw interface=fw-primary
-add bridge=bridge-fw interface=fw-secondary
+add bridge=bridge-fw interface=fw-primary frame-types=admit-only-vlan-tagged
+add bridge=bridge-fw interface=fw-secondary frame-types=admit-only-vlan-tagged
+/interface/bridge/vlan
+add bridge=bridge-fw vlan-ids=901,902 tagged=bridge-fw,fw-primary,fw-secondary
+/interface/vlan
+add interface=bridge-fw name=link-xfinity vlan-id=901
+add interface=bridge-fw name=link-starlink vlan-id=902
 /ip/address
-add interface=bridge-fw address=172.31.255.1/29 comment="Gateway for the firewalls"
+add interface=link-xfinity address=172.31.255.1/29 comment="Xfinity gateway for the firewalls"
+add interface=link-starlink address=172.31.255.9/29 comment="Starlink gateway for the firewalls"
+/interface/list
+add name=LINKS
+/interface/list/member
+add list=LINKS interface=link-xfinity
+add list=LINKS interface=link-starlink
+/interface/bridge
+set bridge-fw vlan-filtering=yes
 ```
 
-- **Leave IGMP snooping off.** CARP uses multicast, and snooping can stop it reaching the other firewall. Both firewalls would then claim the shared address.
-- **Do not limit MAC addresses on these ports.** The shared address has its own MAC address, which moves between them in a takeover.
-- **Do not set up VRRP on this bridge.** It uses the same kind of MAC address as CARP.
+- **Leave IGMP snooping off.** CARP uses multicast, and snooping can stop it reaching the other firewall. Both firewalls would then claim the shared addresses.
+- **Do not limit MAC addresses on these ports.** Each shared address has its own MAC address, which moves between them in a takeover.
+- **Do not set up VRRP on these links.** It uses the same kind of MAC address as CARP.
 
 **Check:** `/interface/bridge/port/print` lists only `fw-primary` and `fw-secondary`. The WAN and `mgmt` ports must not be in any bridge.
 
-## Step 5: Firewall, internet connections and failover
+## Step 5: Firewall and internet connections
 
 Add the firewall rules first, so that the router is protected before it reaches the internet.
 
@@ -258,7 +289,7 @@ add chain=input action=accept connection-state=established,related,untracked com
 add chain=input action=drop connection-state=invalid comment="Router: invalid"
 add chain=input action=accept in-interface-list=MGMT protocol=tcp dst-port=22,8291 comment="Router: SSH and WinBox from management"
 add chain=input action=accept in-interface-list=MGMT protocol=icmp comment="Router: ping from management"
-add chain=input action=accept in-interface=bridge-fw protocol=icmp comment="Router: ping from the firewalls"
+add chain=input action=accept in-interface-list=LINKS protocol=icmp comment="Router: ping from the firewalls"
 add chain=input action=drop comment="Router: block everything else"
 ```
 
@@ -267,14 +298,15 @@ add chain=input action=drop comment="Router: block everything else"
 add chain=forward action=fasttrack-connection connection-state=established,related comment="Forward: fast path"
 add chain=forward action=accept connection-state=established,related,untracked comment="Forward: replies"
 add chain=forward action=drop connection-state=invalid comment="Forward: invalid"
-add chain=forward action=accept in-interface=bridge-fw out-interface=wan-xfinity dst-address=192.168.100.1 comment="Forward: modem status page"
+add chain=forward action=accept in-interface-list=LINKS out-interface-list=WAN dst-address=192.168.100.1 comment="Forward: modem and dish status pages"
 add chain=forward action=drop out-interface-list=WAN dst-address-list=private comment="Forward: private addresses stay inside"
-add chain=forward action=accept in-interface=bridge-fw out-interface-list=WAN src-address=172.31.255.0/29 comment="Forward: firewalls to internet"
-add chain=forward action=accept in-interface-list=WAN out-interface=bridge-fw connection-nat-state=dstnat comment="Forward: published ports"
+add chain=forward action=accept in-interface=link-xfinity out-interface=wan-xfinity src-address=172.31.255.0/29 comment="Forward: Xfinity link to Xfinity"
+add chain=forward action=accept in-interface=link-starlink out-interface=wan-starlink src-address=172.31.255.8/29 comment="Forward: Starlink link to Starlink"
+add chain=forward action=accept in-interface=wan-xfinity out-interface=link-xfinity connection-nat-state=dstnat comment="Forward: published ports"
 add chain=forward action=drop comment="Forward: block everything else"
 ```
 
-The last rule also blocks anything between `mgmt` and the other ports. The rules allow outgoing traffic from `.2` and `.3` as well as `.4`, so that a firewall can still update itself while it is the backup.
+The last rule also blocks anything between `mgmt` and the other ports, and between the two links. Each firewall's own addresses are allowed out as well as the shared ones, so that a firewall can test the providers and update itself while it is the backup.
 
 ### Address translation
 
@@ -283,49 +315,36 @@ The last rule also blocks anything between `mgmt` and the other ports. The rules
 add chain=srcnat action=masquerade out-interface-list=WAN comment="Translate to the provider address"
 ```
 
-### Provider failover
+### One provider for each link
 
-The router tests each provider by pinging an address on the internet that it can only reach through that provider. If Xfinity's test address stops answering, Starlink's route takes over. MikroTik says a switch takes about 20 seconds with the default timing. In the virtual test it took 25 to 31 seconds, and about 8 seconds to return.
+1. Give each provider its own routing table, and tie each link to one table. `lookup-only-in-table` is what stops a link falling back to the other provider:
 
-1. Add the routes. The two test routes stay disabled until a provider gives an address:
+   ```
+   /routing/table
+   add name=to-xfinity fib
+   add name=to-starlink fib
+   /routing/rule
+   add interface=link-xfinity action=lookup-only-in-table table=to-xfinity comment="Xfinity link uses Xfinity only"
+   add interface=link-starlink action=lookup-only-in-table table=to-starlink comment="Starlink link uses Starlink only"
+   ```
+
+2. Get an address from each provider. This puts each provider's route in its own table. The router's own traffic, such as updates, uses the main table and prefers Xfinity:
+
+   ```
+   /ip/dhcp-client
+   add interface=wan-xfinity add-default-route=special-classless default-route-tables=to-xfinity,main default-route-distance=1 use-peer-dns=no use-peer-ntp=no
+   add interface=wan-starlink add-default-route=special-classless default-route-tables=to-starlink,main default-route-distance=2 use-peer-dns=no use-peer-ntp=no
+   ```
+
+3. Make each provider's status page reachable through its own link. Both use `192.168.100.1`:
 
    ```
    /ip/route
-   add comment=check-xfinity dst-address=208.67.222.222/32 gateway=192.0.2.1 scope=10 disabled=yes
-   add comment=check-starlink dst-address=208.67.220.220/32 gateway=192.0.2.1 scope=10 disabled=yes
-   add comment=default-xfinity dst-address=0.0.0.0/0 gateway=208.67.222.222 target-scope=11 distance=1 check-gateway=ping
-   add comment=default-starlink dst-address=0.0.0.0/0 gateway=208.67.220.220 target-scope=11 distance=2 check-gateway=ping
-   add comment=modem-status dst-address=192.168.100.1/32 gateway=wan-xfinity
+   add comment=modem-status dst-address=192.168.100.1/32 gateway=wan-xfinity routing-table=to-xfinity
+   add comment=dish-status dst-address=192.168.100.1/32 gateway=wan-starlink routing-table=to-starlink
    ```
 
-   The test addresses belong to OpenDNS. **Do not use either as a DNS server in OPNsense or on any device,** because each works through one provider only.
-
-2. Get an address from each provider. The scripts fill in that provider's gateway whenever it changes. Paste them in WinBox, in **IP → DHCP Client**, one entry for each provider:
-
-   | Option | Xfinity | Starlink |
-   | --- | --- | --- |
-   | Interface | `wan-xfinity` | `wan-starlink` |
-   | Use Peer DNS, Use Peer NTP | No | No |
-   | Add Default Route | No | No |
-   | Script | First block below | Second block below |
-
-   ```
-   :if ($bound=1) do={
-     /ip/route/set [find where comment="check-xfinity"] gateway=$"gateway-address" disabled=no
-   } else={
-     /ip/route/set [find where comment="check-xfinity"] disabled=yes
-   }
-   ```
-
-   ```
-   :if ($bound=1) do={
-     /ip/route/set [find where comment="check-starlink"] gateway=$"gateway-address" disabled=no
-   } else={
-     /ip/route/set [find where comment="check-starlink"] disabled=yes
-   }
-   ```
-
-3. Set the clock. **Do this before the next item,** because changing the time zone later can delay the schedule by hours:
+4. Set the clock, so that log times are right:
 
    ```
    /system/clock/set time-zone-name=<time-zone>
@@ -333,34 +352,7 @@ The router tests each provider by pinging an address on the internet that it can
    /system/ntp/client/set enabled=yes
    ```
 
-4. Drop old connections when the provider changes. Otherwise long-lived ones, such as calls and VPNs, can stay stuck on the provider that is no longer in use. In **System → Scripts**, add a script named `wan-watch`:
-
-   ```
-   :global wanActive
-   :local current ""
-   :local routes [/ip/route/find where dst-address=0.0.0.0/0 active]
-   :if ([:len $routes] > 0) do={ :set current [/ip/route/get [:pick $routes 0] comment] }
-   :if ([:len $current] > 0) do={
-     :if ([:typeof $wanActive] = "nothing") do={ :set wanActive $current }
-     :if ($wanActive != $current) do={
-       :log warning ("WAN changed from " . $wanActive . " to " . $current)
-       :set wanActive $current
-       /ip/firewall/connection/remove [find where src-address~"^172.31.255."]
-     }
-   }
-   ```
-
-   Then run it every 10 seconds:
-
-   ```
-   /system/scheduler/add name=wan-watch start-time=startup interval=10s on-event="/system/script/run wan-watch"
-   ```
-
-   This also drops connections when Xfinity returns. If the link network is not `172.31.255.0/29`, change the address in the script.
-
-   **Check:** `/system/scheduler/print` shows a `next-run` within the next 10 seconds.
-
-**Check before connecting anything:** `/ip/firewall/filter/print` shows the 14 rules above, with a plain `drop` rule at the end of both the `input` and `forward` chains.
+**Check before connecting anything:** `/ip/firewall/filter/print` shows the 15 rules above, with a plain `drop` rule at the end of both the `input` and `forward` chains.
 
 ## Step 6: Xfinity modem
 
@@ -372,7 +364,7 @@ The S34 is only a modem, so it has no bridge or pass-through mode to set. It has
 4. Connect the modem's **2.5 Gbps** port to the `wan-xfinity` port. Leave the 1 Gbps port empty.
 5. **Restart the modem.** Cable modems commonly accept only the first device they see, which is now the laptop.
 
-**Check:** `/ip/dhcp-client/print` shows `wan-xfinity` as `bound` with a public address, and `/ip/route/print where active` shows `default-xfinity`.
+**Check:** `/ip/dhcp-client/print` shows `wan-xfinity` as `bound` with a public address, and `/ip/route/print where routing-table=to-xfinity` shows a default route (`0.0.0.0/0`).
 
 ## Step 7: Starlink bypass mode
 
@@ -386,7 +378,7 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 4. Connect either LAN port on the Starlink router to the `wan-starlink` port.
 5. Restart the Starlink router by unplugging its power for a few seconds.
 
-**Check:** the Starlink Wi-Fi is gone, and `/ip/dhcp-client/print` shows `wan-starlink` as `bound`, normally with an address starting `100.`. An address starting `192.168.` means bypass mode is not on, or the dish is not online yet.
+**Check:** the Starlink Wi-Fi is gone, and `/ip/dhcp-client/print` shows `wan-starlink` as `bound`, normally with an address starting `100.`. An address starting `192.168.` means bypass mode is not on, or the dish is not online yet. `/ip/route/print where routing-table=to-starlink` shows a default route.
 
 **To undo bypass mode,** factory reset the router: press the recessed button between its Ethernet ports with a paper clip for 2 to 3 seconds. The app has no switch to turn it off. After any factory reset, turn bypass mode on again.
 
@@ -394,32 +386,34 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 
 ## Step 8: Connect and test
 
-1. Set up WAN, CARP and outbound NAT on the firewalls, following the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+1. Set up WAN, WAN2, CARP, outbound NAT and the gateway rules on the firewalls, following the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 2. Connect both firewalls' `igc0` ports, and `mgmt`, as in the [port layout](#port-layout).
 
 **The link**
 
 - [ ] `ifconfig igc0` in the OPNsense shell shows `2500Base-T`, or `1000baseT` for the secondary on an RB5009.
-- [ ] With both firewalls on, the shared address `.4` is MASTER on one and BACKUP on the other. If both say MASTER, CARP is not passing between them. Recheck Step 4.
+- [ ] With both firewalls on, both shared addresses, `.4` and `.12`, are MASTER on the same firewall and BACKUP on the other. If both say MASTER, CARP is not passing between them. Recheck Step 4.
 - [ ] Each firewall can check for updates, including the one that is the backup.
 
 **Speed**
 
-- [ ] A speed test over Xfinity goes clearly above 940 Mbps on an RB5009. On a CRS305, note the result, and expect less.
+- [ ] A speed test over Xfinity goes clearly above 940 Mbps through the primary.
 - [ ] `/system/resource/print` during the test shows how busy the processor is.
 
 **Failover between firewalls**
 
 - [ ] Start a long download and a continuous ping, then make the other firewall take over. The ping recovers in a few seconds, with no change on the MikroTik.
 
-**Failover between providers**
+**Both providers at once**
 
-- [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. Within about 45 seconds, `/ip/route/print where active` shows `default-starlink` and browsing works.
-- [ ] Reconnect it. Traffic returns to Xfinity.
+- [ ] A device that OPNsense sends to Xfinity and one that it sends to Starlink show different public addresses on an address-checking website.
+- [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. OPNsense marks the Xfinity gateway as down and moves its traffic to Starlink. Traffic already on Starlink is not interrupted.
+- [ ] Reconnect it. OPNsense marks Xfinity as up, and its traffic returns.
+- [ ] Repeat with Starlink, by unplugging the power to its router.
 
 **Security**
 
-- [ ] From a device on an internal VLAN other than management, WinBox and SSH to the MikroTik fail, on both its management address and `172.31.255.1`.
+- [ ] From a device on an internal VLAN other than management, WinBox and SSH to the MikroTik fail, on its management address, `172.31.255.1` and `172.31.255.9`.
 - [ ] From a phone on mobile data, a scan of the Xfinity address shows no open ports.
 - [ ] From a device in the management VLAN with the MikroTik set as its gateway, the internet is **not** reachable.
 
@@ -450,7 +444,7 @@ Add a second rule with `protocol=tcp` if the game needs it. Several ports can go
   /ip/firewall/nat/disable [find comment="Game: <name>"]
   ```
 
-- **Players can connect over Xfinity only.** While Starlink is in use, the server cannot be reached from outside, because Starlink's shared address does not accept incoming connections.
+- **Players can connect over Xfinity only.** During an Xfinity outage the server cannot be reached from outside, because Starlink's shared address does not accept incoming connections.
 - **Put game servers in their own VLAN,** which OPNsense blocks from reaching the others. A published server is the most likely way in.
 - **Do not turn on UPnP or NAT-PMP** on the MikroTik. Either would let devices open ports by themselves.
 - The Xfinity address can change. Use a dynamic DNS name for players instead of the number.
@@ -467,7 +461,7 @@ Some applications open thousands of connections. The router keeps a record of ea
 
 **Check:** `total-entries` stays well below `max-entries`. If it gets close, new connections start to fail for everyone. OPNsense has its own limit, shown in its state table.
 
-A virtual router with 384 MB of memory allowed 198,656 connections. The RB5009 has 1 GB and the CRS305 512 MB, so memory should not be the limit on either. On the CRS305, the processor is. The many small packets of such traffic are its weakest case.
+A virtual router with 384 MB of memory allowed 198,656 connections. The RB5009 has 1 GB and the CRS305 512 MB, so memory should not be the limit on either. On the spare CRS305, the processor would be.
 
 ## Updating the MikroTik
 
@@ -482,14 +476,14 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 
 **It is a single point of failure for both providers.** CARP only protects against losing a firewall.
 
-- **With a spare MikroTik:** run Steps 2 to 5 on it in advance, and keep it on the shelf. If you buy an RB5009, the CRS305 can be that spare. Swap the cables over, then restart the modem and the Starlink router.
-- **Without one:** connect the modem straight to the primary. This is from OPNsense's documentation and source, and has not been tested:
+- **With the spare CRS305:** run Steps 2 to 5 on it in advance, using its port names in Step 3, and keep it on the shelf. Repeat any later change on it. To swap, unplug the RB5009, move the cables over, then restart the modem and the Starlink router. **Never have both connected,** because they use the same addresses.
+- **Without it:** connect the modem straight to the primary. This is from OPNsense's documentation and source, and has not been tested:
   1. Turn the secondary off, and keep it off. Do not synchronize the firewalls until you are back to normal.
   2. Download a configuration backup from the primary.
-  3. In **Interfaces → Virtual IPs → Settings**, disable the WAN CARP address. Otherwise the modem may lock on to its MAC address instead of the firewall's.
-  4. In **System → Gateways → Configuration**, disable the gateway that points to the MikroTik.
+  3. In **Interfaces → Virtual IPs → Settings**, disable the CARP addresses on WAN and WAN2. Otherwise the modem may lock on to a CARP MAC address instead of the firewall's.
+  4. In **System → Gateways → Configuration**, disable both gateways that point to the MikroTik, and disable the WAN2 interface. Rules that send traffic to Starlink need to use the default gateway meanwhile.
   5. In **Firewall → NAT → Source NAT**, change the mode from Manual to Automatic. The manual rule stays saved.
-  6. Set WAN to DHCP, and turn on **Block private networks** and **Block bogon networks**, because WAN now faces the internet directly.
+  6. In **Interfaces → Assignments**, change WAN from its VLAN to `igc0`. Set it to DHCP, and turn on **Block private networks** and **Block bogon networks**, because WAN now faces the internet directly.
   7. Connect the modem to the primary's `igc0`, then restart the modem.
 
   To go back, reverse every one of these, including turning both **Block** options off.
@@ -500,13 +494,14 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 | --- | --- |
 | Xfinity gives no address | Restart the modem. It may still remember another device |
 | Starlink gives a `192.168.` address | Check bypass mode, then restart the Starlink router |
-| Both providers are bound, but there is no internet | `/ip/route/print detail`: each `check-` route needs the provider's gateway and must not be disabled. In **IP → DHCP Client**, use **Release** to run the script again |
-| Traffic moves to Starlink while Xfinity works | The test address may be down. Ping `208.67.222.222` from the router. If this recurs, add a second test address, as MikroTik's failover guide describes |
-| Both firewalls claim the shared address | Check that both ports are in `bridge-fw`, and that IGMP snooping is off |
+| A provider is bound, but its link has no internet | `/ip/route/print where dst-address=0.0.0.0/0` should show one default route in `to-xfinity` and one in `to-starlink`. If one is missing, use **Release** in **IP → DHCP Client** |
+| OPNsense marks a provider as down while it works | The test address may be down. Ping it from the router, and choose another in OPNsense if this recurs |
+| Traffic uses the wrong provider | Check the rules in OPNsense. The MikroTik only follows the VLAN that the traffic arrives on |
+| Both firewalls claim a shared address | Check that both ports are in `bridge-fw` and tagged in VLANs 901 and 902, and that IGMP snooping is off |
 | `igc0` links at 1 Gbps or not at all | Try another cable, then the settings in [Copper modules](#copper-modules), then another module |
 | A copper link drops after a while | Check the module's temperature and add airflow |
-| Speeds are low and the processor is busy | Expected on a CRS305. On an RB5009, check that the fast path rule is counting traffic |
-| The modem's status page opens but the dish's does not | Expected. Both use `192.168.100.1`, and this setup sends it to the modem. Use the Starlink app for the dish |
+| Speeds are low and the processor is busy | Expected on the spare CRS305. On the RB5009, check that the fast path rule is counting traffic |
+| The wrong status page opens at `192.168.100.1` | Both the modem and the dish use it. The provider that OPNsense picks for your device decides which one you see |
 | Locked out | Connect a laptop to `mgmt` and use WinBox by MAC address. As a last resort, use the reset button and restore the backup |
 
 ## Sources
@@ -518,5 +513,5 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 - RB5009: [product page and speed tests](https://mikrotik.com/product/rb5009ug_s_in), [manual](https://manual.mikrotik.com/hardware/rb5009ug-plus-s-plus-in), [module compatibility](https://manual.mikrotik.com/docs/wired-connections/mikrotik-wired-interface-compatibility) and [a similar copper module in one](https://forum.mikrotik.com/t/rb5009-and-10gtek-asf-10g2-t-link-failures/268533)
 - CRS305: [product page and speed tests](https://mikrotik.com/product/crs305_1g_4s_in), [manual](https://manual.mikrotik.com/hardware/crs305-1g-4s-plus-in), [forum estimate as a router](https://forum.mikrotik.com/t/is-crs305-1g-4s-in-fast-enough-for-1000mbit-home-router/163705) and [copper modules at lower speeds](https://forum.mikrotik.com/t/crs305-1g-4s-in-w-at-t-5gbps-horrible-upload-speed/157377)
 - WT-SFP+-T: [Wintop listing for this model](https://www.wintopshop.com/shop/a/114.html) and [WTTOGTEC listing](https://home.woot.com/offers/wttogtec-transceiver), which does not name the model number
-- RouterOS: [provider failover](https://manual.mikrotik.com/docs/high-availability-solutions/load-balancing/failover-wan-backup), [DHCP client scripts](https://manual.mikrotik.com/docs/network-management/dhcp/client), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router), [S+RJ10 heat guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance) and [version 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
-- The address plan, firewall rule set, `wan-watch` script, CARP advice and recovery steps are general practice, not taken from vendor documentation
+- RouterOS: [DHCP client](https://manual.mikrotik.com/docs/network-management/dhcp/client), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router), [S+RJ10 heat guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance) and [version 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
+- The address plan, firewall rule set, one routing table per provider, CARP advice and recovery steps are general practice, not taken from vendor documentation
