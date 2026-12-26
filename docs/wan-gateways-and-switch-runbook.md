@@ -52,7 +52,7 @@ These two tags exist only between this switch and `igc0` on the firewalls. **The
 
 ## Step 1: Parts and cabling plan
 
-The switch already has four 10 Gbps copper (RJ45) SFP+ modules fitted, one per SFP+ port. **Their model is not recorded yet, and it matters:** some 10 Gbps copper modules cannot link at 2.5 Gbps or 1 Gbps, which is all this plan uses.
+The switch already has four **WTTOGTEC WT-SFP+-T** copper (RJ45) modules fitted, one per SFP+ port. The published specifications list 1, 2.5, 5 and 10 Gbps on the cable side, which covers every link in this plan. They have not been tested in this switch yet.
 
 | Switch port | Connects to | Module must support | Link speed |
 | --- | --- | --- | --- |
@@ -62,10 +62,10 @@ The switch already has four 10 Gbps copper (RJ45) SFP+ modules fitted, one per S
 | `sfp-sfpplus4` | Secondary `igc0`, unplugged at the firewall | 2.5 Gbps | 2.5 Gbps |
 | `ether1` | Access (untagged) port in the management VLAN on the main switch | No module, built-in port | 1 Gbps |
 
-- **Heat:** 10 Gbps copper modules run hot. MikroTik says its own, the S+RJ10, can reach 90 °C. It advises one in each block of four ports, and extra cooling when they sit side by side or the switch has no fan. **Four is well beyond that advice, so point a small fan at the switch from the start.** To reduce the heat:
+- **Heat:** 10 Gbps copper modules run hot. These are rated for 0 to 70 °C. One listing gives their power as under 1 W and another as under 2.5 W, so plan for the higher figure. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling when they sit side by side or the switch has no fan. **Four is well beyond that, so point a small fan at the switch from the start.** To reduce the heat:
   - Take the secondary's module out until a takeover. Its port has no link in normal use.
   - Replace the Starlink module with a 1 Gbps copper one, such as MikroTik S-RJ01. Starlink's link is only 1 Gbps.
-- **Speed:** the S+RJ10 always picks the fastest speed both ends support, and cannot be forced to a chosen one. `igc0` and the modem both top out at 2.5 Gbps, so that is what each should settle on. Other makes may behave differently.
+- **Speed:** the module always talks to the switch at 10 Gbps, and picks the cable speed itself. The switch therefore shows 10 Gbps whatever the cable is doing, and changing the port's advertised speeds in RouterOS is unlikely to help.
 - **Cables:** use Cat 5e or better.
 
 ### Modem speed
@@ -86,14 +86,28 @@ Run this on the switch once Step 2 is done. The model shows without a cable. For
 
 | Field | What to look for |
 | --- | --- |
-| `sfp-vendor-name`, `sfp-vendor-part-number` | The model. Look up its data sheet, and confirm that it lists 2.5 Gbps, and 1 Gbps for Starlink |
-| `sfp-temperature` | The module's temperature, in °C. Compare it with the maximum in the data sheet. Some modules do not report one |
+| `sfp-vendor-name`, `sfp-vendor-part-number` | The model. Expect WT-SFP+-T, although the module may report another maker's name |
+| `sfp-temperature` | The module's temperature, in °C. The rated range is 0 to 70 °C, but the sensor may read higher than the case. The specifications do not say whether this model reports one |
 | `status` | `link-ok` with a cable connected |
-| `rate` | The speed the switch believes it has. **It may show 10 Gbps for a 2.5 Gbps link** |
+| `rate` | The speed the switch believes it has. **Expect 10 Gbps here, even on a 2.5 or 1 Gbps link** |
 
-Because `rate` can be wrong, confirm the real speed at the other end: `ifconfig igc0` on the firewall, and the speed test in Step 7 for the modem.
+Because `rate` does not show the cable speed, confirm the real speed at the other end: `ifconfig igc0` on the firewall, and the speed test in Step 7 for the modem.
 
-**If a module links at neither 2.5 Gbps nor 1 Gbps,** it supports only 10 Gbps, or needs its speed set by hand. Replace it with a multi-speed module such as the S+RJ10.
+**If a module does not link,** turn off auto-negotiation on that port, which one CRS305 owner needed for a different copper module. Replace the module if that does not help:
+
+```
+/interface/ethernet/set sfp-sfpplus1 auto-negotiation=no speed=10G-baseCR
+```
+
+If RouterOS rejects that speed, press Tab after `speed=` to list the ones it accepts, and choose a 10 Gbps one.
+
+**If a link works but is slow in one direction,** the switch may be sending faster than the cable side can carry. This is most likely on uploads to Starlink, where a 2.5 Gbps firewall link feeds a 1 Gbps one. CRS305 owners with other copper modules fixed it by letting the module pause the switch:
+
+```
+/interface/ethernet/set sfp-sfpplus2 rx-flow-control=on
+```
+
+Leave this off unless a speed test shows the problem.
 
 ## Step 2: Prepare the switch
 
@@ -251,8 +265,9 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 - [ ] In the OPNsense shell, `ifconfig igc0` shows `2500Base-T`. Trust this over the switch, because RouterOS has been reported to show 10 Gbps for a copper module linked at 2.5 Gbps.
 - [ ] The Xfinity interface has a public address, and the Starlink interface normally has one starting `100.`. An address starting `192.168.` on Starlink means bypass mode is not on.
 - [ ] A speed test over Xfinity goes clearly above 940 Mbps down. A result stuck near 940 Mbps means a link is running at 1 Gbps: the modem's port, a module, or the test device itself.
+- [ ] A speed test over Starlink gives normal upload as well as download speeds.
 - [ ] Unplugging the modem moves traffic to Starlink, and plugging it back in returns it.
-- [ ] After an hour of use, no link has dropped, and every module is below its data sheet's maximum temperature. Use the command in [Check the modules](#check-the-modules).
+- [ ] After an hour of use, no link has dropped, and no module is running close to its limit. Use the command in [Check the modules](#check-the-modules).
 
 ## Step 8: Back up the switch
 
@@ -283,8 +298,9 @@ Unplug the cable again before the primary returns.
 | --- | --- |
 | Xfinity gives no address | Restart the modem with only one firewall connected |
 | Starlink gives a `192.168.` address | Check bypass mode, then restart the Starlink router |
-| `igc0` links at 1 Gbps or not at all | Try another cable, then check that the module supports 2.5 Gbps, then another module |
-| Xfinity is stuck near 940 Mbps | Check that the cable is in the modem's 2.5 Gbps port, and that both modules on its path support 2.5 Gbps |
+| `igc0` links at 1 Gbps or not at all | Try another cable, then auto-negotiation as in [Check the modules](#check-the-modules), then another module |
+| Xfinity is stuck near 940 Mbps | Check that the cable is in the modem's 2.5 Gbps port, then swap the modules on its path one at a time |
+| One direction is much slower | Turn on `rx-flow-control`, as in [Check the modules](#check-the-modules) |
 | A copper link drops after a while | Check the module's temperature with `/interface/ethernet/monitor sfp-sfpplus1 once`, and add airflow |
 | Speeds are low and the switch's processor is busy | Check for the `H` flag on every port, as in Step 4 |
 | Only one of the modem and dish status pages opens | Expected. Both use `192.168.100.1`, so the firewall can route to only one at a time |
@@ -296,6 +312,7 @@ Unplug the cable again before the primary returns.
 - Xfinity: [one public address per home plan](https://forums.xfinity.com/conversations/your-home-network/connecting-two-routers-for-two-separate-networks-on-one-modem/687fb97d36c1e52cbdfd23c6)
 - Modems remembering the previous device: [Netgear support](https://kb.netgear.com/000064992/Why-can-t-my-new-NETGEAR-router-get-Internet-access-when-connected-to-an-already-installed-modem). This is general advice, not specific to the S34
 - Starlink, from third parties because Starlink's own support pages could not be read: [bypass mode](https://www.satelliteinternet.com/resources/starlink-router-bypass-mode/), [Standard V4 with a Router 3](https://kpp-public.s3.amazonaws.com/54-1586_StandardStarlinkConfig) and [Starlink with OPNsense](https://kb.protectli.com/?p=95807)
+- WT-SFP+-T: [Wintop listing for this model](https://www.wintopshop.com/shop/a/114.html) and [WTTOGTEC listing](https://home.woot.com/offers/wttogtec-transceiver), which does not name the model number
 - MikroTik: [CRS305 manual](https://manual.mikrotik.com/hardware/crs305-1g-4s-plus-in), [switch chip and VLAN filtering](https://manual.mikrotik.com/docs/bridging-and-switching/marvell-prestera-switch-chip-features), [S+RJ10 guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router) and [RouterOS 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
-- MikroTik forum: [S+RJ10 speeds cannot be forced](https://forum.mikrotik.com/t/mikrotik-s-rj10-in-crs310-8g-2s-in-setting-other-data-rate/169611) and [2.5 Gbps shown as 10 Gbps](https://forum.mikrotik.com/t/2-5gbps-on-spf-ports-broken/179972)
+- MikroTik forum: [copper modules at lower speeds in a CRS305](https://forum.mikrotik.com/t/crs305-1g-4s-in-w-at-t-5gbps-horrible-upload-speed/157377) and [2.5 Gbps shown as 10 Gbps](https://forum.mikrotik.com/t/2-5gbps-on-spf-ports-broken/179972)
 - The port layout, tag numbers, switch hardening beyond MikroTik's guide and takeover steps are general practice, not taken from vendor documentation
