@@ -50,6 +50,16 @@ These two tags exist only between this switch and `igc0` on the firewalls. **The
 
 **The secondary's cable stays unplugged at the secondary's `igc0` while the primary is on.** Otherwise the two firewalls compete for the single public address that Xfinity gives a home connection.
 
+### Keep the two switches separate
+
+The internal network runs on a different switch, a MikroTik CRS326-24S+2Q+RM, which carries each firewall's `lagg0` bond. The internet services stay on the CRS305, so that all traffic between the internet and the internal network has to pass through a firewall. A VLAN mistake on one switch then cannot join the two sides.
+
+- **Never connect any of the CRS305's SFP+ ports to the CRS326.**
+- The only link from the CRS305 to the internal network is `ether1`, on an untagged port in the management VLAN. It is not part of the CRS305's bridge, so no internet traffic can cross it.
+- Do not create VLANs 901 and 902 on the CRS326.
+
+**Possible fallback, not set up or tested:** if the CRS305 fails, the gateways could go on isolated WAN VLANs on the CRS326 and reach the firewalls over `lagg0`. That relies on VLAN settings alone to keep the internet out, so treat it as temporary.
+
 ## Step 1: Parts and cabling plan
 
 The switch already has four **WTTOGTEC WT-SFP+-T** copper (RJ45) modules fitted, one per SFP+ port. The published specifications list 1, 2.5, 5 and 10 Gbps on the cable side, which covers every link in this plan. They have not been tested in this switch yet.
@@ -60,7 +70,7 @@ The switch already has four **WTTOGTEC WT-SFP+-T** copper (RJ45) modules fitted,
 | `sfp-sfpplus2` | Starlink router, either LAN port | 1 Gbps | 1 Gbps |
 | `sfp-sfpplus3` | S34 modem, **2.5 Gbps** port | 2.5 Gbps | 2.5 Gbps |
 | `sfp-sfpplus4` | Secondary `igc0`, unplugged at the firewall | 2.5 Gbps | 2.5 Gbps |
-| `ether1` | Access (untagged) port in the management VLAN on the main switch | No module, built-in port | 1 Gbps |
+| `ether1` | Access (untagged) port in the management VLAN, on the internal network | No module, built-in port | 1 Gbps |
 
 - **Heat:** 10 Gbps copper modules run hot. These are rated for 0 to 70 °C. One listing gives their power as under 1 W and another as under 2.5 W, so plan for the higher figure. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling when they sit side by side or the switch has no fan. **Four is well beyond that, so point a small fan at the switch from the start.** To reduce the heat:
   - Take the secondary's module out until a takeover. Its port has no link in normal use.
@@ -220,6 +230,7 @@ Stay connected through `ether1`. It is not part of the bridge, so a mistake here
 - [ ] `/interface/bridge/vlan/print` shows 901 and 902 with the ports above, and no other VLAN with ports in it.
 - [ ] `/interface/bridge/port/print` shows the `H` flag on all four ports. It means the switch chip forwards the traffic, not the much slower processor.
 - [ ] `/ip/address/print` shows one address, on `ether1`.
+- [ ] `ether1` is not listed in `/interface/bridge/port/print`, and no SFP+ port is cabled to the CRS326.
 
 ## Step 5: Xfinity modem
 
