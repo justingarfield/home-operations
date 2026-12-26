@@ -492,6 +492,38 @@ Each VLAN also needs its network in the `internal_networks` alias from Step 4b, 
 
 **Firewall → Log Files → Live View** shows which rule allowed or blocked each attempt.
 
+### Reach the modem and Starlink pages
+
+Both devices use `192.168.100.1`, so the router gives the dish a second address. Only the management network should reach them:
+
+| Page | Address | Connection |
+| --- | --- | --- |
+| Cable modem | `http://192.168.100.1` | Xfinity only |
+| Starlink dish | `http://192.168.101.1` | Starlink only |
+
+**Do not use `192.168.100.0/24` or `192.168.101.0/24` for an internal network.**
+
+1. In **System → Routes → Configuration**, add two routes. They send each address to the right provider, also while that provider is down, which is when you need the pages most:
+
+   | Network Address | Gateway |
+   | --- | --- |
+   | `192.168.100.1/32` | `XFINITY` |
+   | `192.168.101.1/32` | `STARLINK` |
+
+2. Check that the management network is in the `internal_networks` alias.
+3. In **Firewall → Rules**, add these for the management interface (LAN), above any rule that blocks private networks or sets a gateway:
+
+   | Action | Source | Destination | Port | Gateway |
+   | --- | --- | --- | --- | --- |
+   | Pass | LAN net | `192.168.100.1` | TCP 80 and 443 | Default |
+   | Pass | LAN net | `192.168.101.1` | TCP 80 | Default |
+
+   **Leave the gateway at the default.** The routes already choose the connection, and a gateway here could make the rule disappear during an outage if **Skip rules when gateway is down** is on.
+
+The VLANs stay locked out, because their rule 5 blocks both addresses.
+
+**Check:** open both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because replies go to the shared address.
+
 ### Publish a game server
 
 Only while you need it, and only after the VLAN rules above work. A port has to be opened twice: on the MikroTik router, as described in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md), and here.
@@ -588,7 +620,7 @@ Do this once both firewalls have passed Step 11, and both have the Synchronizati
    | Disable preempt (advanced) | Off | Off |
 
    With **Disable preempt** off, all shared addresses move together.
-3. **On the primary only,** fill in the rest of the same page. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs, Unbound DNS and **Static Routes**. Static Routes includes the gateways and gateway groups, which the copied rules need. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port.
+3. **On the primary only,** fill in the rest of the same page. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs, Unbound DNS and **Static Routes**. Static Routes includes the gateways, gateway groups and the routes to the modem and dish, which the copied rules need. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port.
 4. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary, and its shared addresses have Advskew `100`. OPNsense adds 100 to the primary's number when it copies them.
 
 **Never fill in Synchronize Config on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
