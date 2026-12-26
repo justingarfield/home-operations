@@ -101,7 +101,7 @@ These tests do not include address translation, so real speeds will be lower on 
 | Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
 | `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus3` |
-| `wan-starlink` | Starlink Router Mini, its free Ethernet port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
+| `wan-starlink` | Starlink router, either Ethernet port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
 | `fw-primary` | Primary `igc0` | `sfp-sfpplus1`, with a copper module | `sfp-sfpplus1` |
 | `fw-secondary` | Secondary `igc0` | `ether3` (1 Gbps) | `sfp-sfpplus4` |
 | `mgmt` | Access (untagged) port in the management VLAN, on the internal network | `ether8` (1 Gbps) | `ether1` |
@@ -373,23 +373,31 @@ The S34 is only a modem, so it has no bridge or pass-through mode to set. It has
 
 Bypass mode is Starlink's name for pass-through. It turns off the Starlink router's Wi-Fi and routing, and hands the connection to the MikroTik.
 
-**Check which router you have.** Starlink's guide for the Standard 4 kit lists a **Router Mini** and a separate power supply that feeds both the dish and the router. Some kits come with the larger Router 3 instead, which feeds the dish itself. Either way, everything must stay plugged in.
+This is written for the full-size Standard 4 dish with its companion Wi-Fi router, the **Router 3**. The dish's cable plugs straight into that router, and its two Ethernet ports are under a rubber cover on the back. **The router must stay plugged in,** because it powers the dish.
+
+If the dish's cable goes to a separate power supply instead, see [the note on the Router Mini](#if-the-kit-has-a-router-mini).
 
 1. Set up the dish in the Starlink app as normal. Confirm that it is online and has finished any update.
 2. Make sure you have another way online, because **the Starlink Wi-Fi disappears** in the next step.
-3. While connected to the Starlink Wi-Fi, turn on **Bypass Mode** in the app. Menu names vary between app versions:
-   - **Router Mini:** **Network → Networks → Bypass Mode**
-   - **Router 3:** **Settings → Router → Bypass Mode**
-4. Connect the Starlink router's free Ethernet port to the `wan-starlink` port. On the Router Mini, that is the one the power supply is not using. On the Router 3, either port works.
+3. While connected to the Starlink Wi-Fi, open the app and go to **Settings → Router → Bypass Mode**, and confirm. Menu names vary between app versions.
 
-   **Do not connect the MikroTik to the Starlink power supply.** Its ports carry power for Starlink equipment.
-5. Restart the Starlink equipment by unplugging its power for 30 seconds.
+   Without the app, open `http://192.168.1.1` from a device connected to the Starlink router, choose **Enable Router Bypass Mode**, and confirm.
+4. Connect either Ethernet port on the Starlink router to the `wan-starlink` port.
+5. Restart the Starlink router by unplugging its power for 30 seconds.
 
 **Check:** the Starlink Wi-Fi is gone, and `/ip/dhcp-client/print` shows `wan-starlink` as `bound`, normally with an address starting `100.`. An address starting `192.168.` means bypass mode is not on, or the dish is not online yet. `/ip/route/print where routing-table=to-starlink` shows a default route.
 
-**To undo bypass mode,** factory reset the router by pressing its reset button with a paper clip. The app has no switch to turn it off. After any factory reset, turn bypass mode on again.
+**To undo bypass mode,** factory reset the router: press the recessed button between its Ethernet ports with a paper clip for 2 to 3 seconds. The app has no switch to turn it off. After any factory reset, turn bypass mode on again.
 
 **What to expect from Starlink:** home plans normally give a shared address in `100.64.0.0/10` instead of a public one. Outgoing traffic works, but port forwards and VPN connections from outside do not.
+
+### If the kit has a Router Mini
+
+Starlink's current setup guide for the Standard 4 shows a smaller router and a separate power supply that feeds both it and the dish. With that kit, three things differ:
+
+- Bypass mode is under **Network → Networks → Bypass Mode** in the app.
+- Connect the MikroTik to the Ethernet port on the router that the power supply is not using. **Never connect it to the power supply,** whose ports carry power.
+- Keep both the router and the power supply plugged in.
 
 ## Step 8: Connect and test
 
@@ -416,7 +424,7 @@ Bypass mode is Starlink's name for pass-through. It turns off the Starlink route
 - [ ] A device that OPNsense sends to Xfinity and one that it sends to Starlink show different public addresses on an address-checking website.
 - [ ] Unplug the modem's **coaxial** cable, not its network cable. This is the harder case, because the link to the MikroTik stays up. OPNsense marks the Xfinity gateway as down and moves its traffic to Starlink. Traffic already on Starlink is not interrupted.
 - [ ] Reconnect it. OPNsense marks Xfinity as up, and its traffic returns.
-- [ ] Repeat with Starlink, by unplugging its power supply.
+- [ ] Repeat with Starlink, by unplugging the Starlink router's power.
 
 **Management pages**
 
