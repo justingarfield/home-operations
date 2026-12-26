@@ -481,12 +481,12 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
   1. Turn the secondary off, and keep it off. Do not synchronize the firewalls until you are back to normal.
   2. Download a configuration backup from the primary.
   3. In **Interfaces → Virtual IPs → Settings**, disable the CARP addresses on WAN and WAN2. Otherwise the modem may lock on to a CARP MAC address instead of the firewall's.
-  4. In **System → Gateways → Configuration**, disable both gateways that point to the MikroTik, and disable the WAN2 interface. Rules that send traffic to Starlink need to use the default gateway meanwhile.
+  4. In **System → Gateways → Configuration**, disable both gateways that point to the MikroTik, and disable the WAN2 interface. In **Firewall → Settings → Advanced**, turn off **Skip rules when gateway is down** if it is on. Otherwise OPNsense leaves out every rule that names a gateway, and the VLANs lose internet access. With it off, those rules use the default gateway, which is now the modem.
   5. In **Firewall → NAT → Source NAT**, change the mode from Manual to Automatic. The manual rule stays saved.
   6. In **Interfaces → Assignments**, change WAN from its VLAN to `igc0`. Set it to DHCP, and turn on **Block private networks** and **Block bogon networks**, because WAN now faces the internet directly.
   7. Connect the modem to the primary's `igc0`, then restart the modem.
 
-  To go back, reverse every one of these, including turning both **Block** options off.
+  To go back, reverse every one of these, including turning both **Block** options off, and **Skip rules when gateway is down** back on if you use it.
 
 ## Troubleshooting
 
