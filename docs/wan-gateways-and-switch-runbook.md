@@ -1,8 +1,8 @@
 # WAN gateways and MikroTik router runbook
 
-_Last updated: December 26, 2026_
+_Last updated: December 27, 2026_
 
-This runbook connects two internet services to both OPNsense firewalls through a MikroTik router. It covers the cable modem, the Starlink kit and the MikroTik. Everything done inside OPNsense, such as its WAN address, CARP and outbound NAT, is in the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+This runbook connects two internet services to both OPNsense firewalls through a MikroTik router. It covers the cable modem, the Starlink kit and the MikroTik. Everything done inside OPNsense, such as its WAN addresses, CARP and firewall rules, is in the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
@@ -67,12 +67,14 @@ Every address is set by hand, and nothing on these cables is untagged. **The net
 | Choosing a provider for each kind of traffic | OPNsense |
 | Noticing an outage and moving traffic to the other provider | OPNsense |
 | Sending each link out through its own provider, **and never the other** | MikroTik |
-| Provider addresses, and translation to them | MikroTik |
+| Provider addresses, and all address translation (NAT) | MikroTik |
+| Sending replies back to the active firewall, over the link they belong to | MikroTik |
 
 - **The MikroTik deliberately does not reroute.** If Xfinity fails, everything on the Xfinity link stops. That is how OPNsense notices the outage.
 - **OPNsense must test each provider with an address on the internet,** not the MikroTik's, which keeps answering during an outage. It uses `208.67.222.222` for Xfinity and `208.67.220.220` for Starlink. Do not use either as a DNS server.
 - **Both firewall cables stay plugged in.** A takeover needs no work on the MikroTik, no cable moves and no modem restart, because the providers only ever see the MikroTik.
-- **Traffic is translated twice.** OPNsense translates internal addresses to the link's CARP address, and the MikroTik translates that to the provider's address.
+- **Traffic is translated once, on the MikroTik.** OPNsense passes internal addresses through unchanged, and the MikroTik translates them to the provider's address.
+- **The MikroTik sends every private address back to the firewalls,** through the link's CARP address. A new VLAN therefore needs no change here.
 - **IPv6 is off** in this version, on both the MikroTik and the firewalls' WAN links.
 
 ### Keep it separate from the internal switch
@@ -285,6 +287,9 @@ add list=private address=10.0.0.0/8
 add list=private address=172.16.0.0/12
 add list=private address=192.168.0.0/16
 add list=private address=169.254.0.0/16
+add list=internal address=10.0.0.0/8
+add list=internal address=172.16.0.0/12
+add list=internal address=192.168.0.0/16
 
 /ip/firewall/filter
 add chain=input action=accept connection-state=established,related,untracked comment="Router: replies"
@@ -302,13 +307,13 @@ add chain=forward action=accept connection-state=established,related,untracked c
 add chain=forward action=drop connection-state=invalid comment="Forward: invalid"
 add chain=forward action=accept in-interface-list=LINKS out-interface-list=WAN dst-address=192.168.100.1 comment="Forward: modem and dish status pages"
 add chain=forward action=drop out-interface-list=WAN dst-address-list=private comment="Forward: private addresses stay inside"
-add chain=forward action=accept in-interface=link-xfinity out-interface=wan-xfinity src-address=172.31.255.0/29 comment="Forward: Xfinity link to Xfinity"
-add chain=forward action=accept in-interface=link-starlink out-interface=wan-starlink src-address=172.31.255.8/29 comment="Forward: Starlink link to Starlink"
+add chain=forward action=accept in-interface=link-xfinity out-interface=wan-xfinity src-address-list=internal comment="Forward: Xfinity link to Xfinity"
+add chain=forward action=accept in-interface=link-starlink out-interface=wan-starlink src-address-list=internal comment="Forward: Starlink link to Starlink"
 add chain=forward action=accept in-interface=wan-xfinity out-interface=link-xfinity connection-nat-state=dstnat comment="Forward: published ports"
 add chain=forward action=drop comment="Forward: block everything else"
 ```
 
-The last rule also blocks anything between `mgmt` and the other ports, and between the two links. Each firewall's own addresses are allowed out as well as the shared ones, so that a firewall can test the providers and update itself while it is the backup.
+The last rule also blocks anything between `mgmt` and the other ports, and between the two links. The `internal` list covers your VLANs, which arrive with their own addresses, and the firewalls' link addresses. Each firewall can therefore test the providers and update itself while it is the backup.
 
 ### Address translation
 
@@ -320,7 +325,7 @@ add chain=dstnat in-interface=link-xfinity dst-address=192.168.101.1 action=dst-
 
 ### One provider for each link
 
-1. Give each provider its own routing table, and tie each link to one table. `lookup-only-in-table` is what stops a link falling back to the other provider:
+1. Give each provider its own routing table, and tie both sides of that provider to it. The link rules stop traffic falling back to the other provider. The provider rules send replies back over the link they belong to:
 
    ```
    /routing/table
@@ -329,9 +334,38 @@ add chain=dstnat in-interface=link-xfinity dst-address=192.168.101.1 action=dst-
    /routing/rule
    add interface=link-xfinity action=lookup-only-in-table table=to-xfinity comment="Xfinity link uses Xfinity only"
    add interface=link-starlink action=lookup-only-in-table table=to-starlink comment="Starlink link uses Starlink only"
+   add interface=wan-xfinity action=lookup-only-in-table table=to-xfinity comment="Xfinity replies use the Xfinity link"
+   add interface=wan-starlink action=lookup-only-in-table table=to-starlink comment="Starlink replies use the Starlink link"
    ```
 
-2. Get an address from each provider. This puts each provider's route in its own table. The router's own traffic, such as updates, uses the main table and prefers Xfinity:
+2. Send internal addresses back to the active firewall, through each link's CARP address. The first line of each block reaches the firewalls' own addresses directly:
+
+   ```
+   /ip/route
+   add comment=xfinity-link dst-address=172.31.255.0/29 gateway=link-xfinity routing-table=to-xfinity
+   add comment=internal-xfinity dst-address=10.0.0.0/8 gateway=172.31.255.4 routing-table=to-xfinity
+   add comment=internal-xfinity dst-address=172.16.0.0/12 gateway=172.31.255.4 routing-table=to-xfinity
+   add comment=internal-xfinity dst-address=192.168.0.0/16 gateway=172.31.255.4 routing-table=to-xfinity
+   ```
+
+   ```
+   /ip/route
+   add comment=starlink-link dst-address=172.31.255.8/29 gateway=link-starlink routing-table=to-starlink
+   add comment=internal-starlink dst-address=10.0.0.0/8 gateway=172.31.255.12 routing-table=to-starlink
+   add comment=internal-starlink dst-address=172.16.0.0/12 gateway=172.31.255.12 routing-table=to-starlink
+   add comment=internal-starlink dst-address=192.168.0.0/16 gateway=172.31.255.12 routing-table=to-starlink
+   ```
+
+   The router's own answers, such as to a ping or traceroute from a VLAN, use the main table, so it needs the routes too:
+
+   ```
+   /ip/route
+   add comment=internal-main dst-address=10.0.0.0/8 gateway=172.31.255.4
+   add comment=internal-main dst-address=172.16.0.0/12 gateway=172.31.255.4
+   add comment=internal-main dst-address=192.168.0.0/16 gateway=172.31.255.4
+   ```
+
+3. Get an address from each provider. This puts each provider's route in its own table. The router's own traffic, such as updates, uses the main table and prefers Xfinity:
 
    ```
    /ip/dhcp-client
@@ -339,7 +373,7 @@ add chain=dstnat in-interface=link-xfinity dst-address=192.168.101.1 action=dst-
    add interface=wan-starlink add-default-route=special-classless default-route-tables=to-starlink,main default-route-distance=2 use-peer-dns=no use-peer-ntp=no
    ```
 
-3. Make the modem's and dish's management pages reachable, each through its own link:
+4. Make the modem's and dish's management pages reachable, each through its own link:
 
    ```
    /ip/route
@@ -349,7 +383,7 @@ add chain=dstnat in-interface=link-xfinity dst-address=192.168.101.1 action=dst-
 
    Both devices use `192.168.100.1`, so the modem gets a stand-in address. See [Management pages](#management-pages).
 
-4. Set the clock, so that log times are right:
+5. Set the clock, so that log times are right:
 
    ```
    /system/clock/set time-zone-name=<time-zone>
@@ -403,7 +437,7 @@ Starlink's current setup guide for the Standard 4 shows a smaller router and a s
 
 ## Step 8: Connect and test
 
-1. Set up WAN, WAN2, CARP, outbound NAT and the gateway rules on the firewalls, following the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
+1. Set up WAN, WAN2, CARP and the gateway rules, and turn outbound NAT off, on the firewalls, following the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 2. Connect both firewalls' `igc0` ports, and `mgmt`, as in the [port layout](#port-layout).
 
 **The link**
@@ -467,23 +501,25 @@ The modem and the dish both use `192.168.100.1`, and that cannot be changed on e
 
 ## Publishing a game server
 
-A port has to be opened twice: here, towards the shared address, and then in OPNsense, towards the server. Use the ports that the game's documentation lists, and only those:
+Forward the port here, straight to the server's internal address. In OPNsense, add only a rule on WAN that allows that address and port. **Do not add a port forward there.** Use the ports that the game's documentation lists, and only those:
 
 ```
 /ip/firewall/nat
-add chain=dstnat in-interface=wan-xfinity protocol=udp dst-port=<game-ports> action=dst-nat to-addresses=172.31.255.4 comment="Game: <name>" disabled=yes
+add chain=dstnat in-interface=wan-xfinity protocol=udp dst-port=<game-ports> action=dst-nat to-addresses=<server-address> comment="Game: <name>" disabled=yes
 ```
 
 Add a second rule with `protocol=tcp` if the game needs it. Several ports can go in one rule, such as `27015,27020-27025`.
 
-- **Turn it on only while hosting,** with the first command, and off again with the second:
+- **Turn it on only while hosting,** with the first command, and off again with the other two. The last one disconnects anyone still playing, because turning the rule off only stops new connections:
 
   ```
   /ip/firewall/nat/enable [find comment="Game: <name>"]
   /ip/firewall/nat/disable [find comment="Game: <name>"]
+  /ip/firewall/connection/remove [find reply-src-address=<server-address>]
   ```
 
 - **Players can connect over Xfinity only.** During an Xfinity outage the server cannot be reached from outside, because Starlink's shared address does not accept incoming connections.
+- **Inside your network, connect to the server's internal address.** The public address only works from outside.
 - **Put game servers in their own VLAN,** which OPNsense blocks from reaching the others. A published server is the most likely way in.
 - **Do not turn on UPnP or NAT-PMP** on the MikroTik. Either would let devices open ports by themselves.
 - The Xfinity address can change. Use a dynamic DNS name for players instead of the number.
@@ -521,7 +557,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
   2. Download a configuration backup from the primary.
   3. In **Interfaces → Virtual IPs → Settings**, disable the CARP addresses on WAN and WAN2. Otherwise the modem may lock on to a CARP MAC address instead of the firewall's.
   4. In **System → Gateways → Configuration**, disable both gateways that point to the MikroTik, and disable the WAN2 interface. In **Firewall → Settings → Advanced**, turn off **Skip rules when gateway is down** if it is on. Otherwise OPNsense leaves out every rule that names a gateway, and the VLANs lose internet access. With it off, those rules use the default gateway, which is now the modem.
-  5. In **Firewall → NAT → Source NAT**, change the mode from Manual to Automatic. The manual rule stays saved.
+  5. In **Firewall → NAT → Source NAT**, change the mode from **Disable Source NAT rule generation** to **Automatic Source NAT rule generation**. The MikroTik was doing all the translation, so without this no VLAN has internet access.
   6. In **Interfaces → Assignments**, change WAN from its VLAN to `igc0`. Set it to DHCP, and turn on **Block private networks** and **Block bogon networks**, because WAN now faces the internet directly.
   7. Connect the modem to the primary's `igc0`, then restart the modem.
 
@@ -536,6 +572,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 | A provider is bound, but its link has no internet | `/ip/route/print where dst-address=0.0.0.0/0` should show one default route in `to-xfinity` and one in `to-starlink`. If one is missing, use **Release** in **IP → DHCP Client** |
 | OPNsense marks a provider as down while it works | The test address may be down. Ping it from the router, and choose another in OPNsense if this recurs |
 | Traffic uses the wrong provider | Check the rules in OPNsense. The MikroTik only follows the VLAN that the traffic arrives on |
+| VLANs have no internet, but the firewalls do | `/ip/route/print where comment~"internal"` should show nine active routes. Also check that OPNsense's Source NAT is disabled, and that the VLANs use private addresses |
 | Both firewalls claim a shared address | Check that both ports are in `bridge-fw` and tagged in VLANs 901 and 902, and that IGMP snooping is off |
 | `igc0` links at 1 Gbps or not at all | Try another cable, then the settings in [Copper modules](#copper-modules), then another module |
 | A copper link drops after a while | Check the module's temperature and add airflow |
