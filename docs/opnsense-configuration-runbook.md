@@ -6,7 +6,7 @@ This runbook configures an OPNsense 26.7 firewall after it has been installed. I
 
 It is written for the secondary server first. Repeat it on the primary once the secondary passes the final checks.
 
-**This repository is public.** Keep addresses, VLAN lists, hostnames, serial numbers and configuration backups out of this file. Record the real values in a private place, using the worksheet in Step 4.
+**This repository is public.** Keep internal addresses, VLAN names, hostnames, serial numbers and configuration backups out of this file. The real names and addresses are in the [network plan](https://github.com/justingarfield/home-operations-private/blob/main/docs/layer-3-network-plan.md), in a separate private repository. Only the VLAN numbers appear here.
 
 ## Progress
 
@@ -110,13 +110,34 @@ Each VLAN needs three addresses. Devices always use the shared one as their gate
 | `.2` | Primary's own address |
 | `.3` | Secondary's own address |
 
-The separate addresses let both firewalls be on at once during maintenance without a conflict. The two WAN networks follow a different pattern, shown in Step 4b. The management network needs only `.2` and `.3`, unless the firewalls are also its gateway.
+The separate addresses let both firewalls be on at once during maintenance without a conflict. The two WAN networks follow a different pattern, shown in Step 4b. The management network follows the pattern too, on `bge0` instead of a VLAN interface. VLAN 1 does not; see [VLAN 1](#vlan-1).
 
-Copy this worksheet to a private place and fill it in there:
+The [network plan](https://github.com/justingarfield/home-operations-private/blob/main/docs/layer-3-network-plan.md) has the name, network and addresses of each VLAN. If this runbook and the plan disagree, the plan is right.
 
-| VLAN name | Tag | Network | Primary | Secondary | Shared gateway | VHID | Primary DHCP range | Secondary DHCP range | May reach |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | | | |
+### VLAN list
+
+**Add the VLANs in this order on both firewalls,** so that the identifiers match. The VHID is the VLAN number plus 100, which keeps every number different, including from WAN and WAN2 (1 and 2).
+
+| Order | VLAN | Identifier | VHID | On the access point's trunk |
+| --- | --- | --- | --- | --- |
+| 1 | 2 | `opt3` | 102 | Yes |
+| 2 | 5 | `opt4` | 105 | Yes |
+| 3 | 6 | `opt5` | 106 | Yes |
+| 4 | 7 | `opt6` | 107 | Yes |
+| 5 | 8 | `opt7` | 108 | |
+| 6 | 9 | `opt8` | 109 | Yes |
+| 7 | 10 | `opt9` | 110 | Yes |
+| 8 | 11 | `opt10` | 111 | Yes |
+| 9 | 12 | `opt11` | 112 | |
+| 10 | 13 | `opt12` | 113 | |
+| 11 | 14 | `opt13` | 114 | Yes |
+| 12 | 16 | `opt14` | 116 | |
+| 13 | 1 | `opt15` | 101 and 201 | |
+
+- **VLAN 67 (management) is not in the list,** because it arrives untagged on `bge0`. Its VHID is 167.
+- **The WireGuard networks have no VLAN,** no DHCP range and no CARP address. Do not create them here.
+- **VLANs 901 and 902** belong to `igc0` only.
+- A VLAN you add later goes at the end, whatever its number.
 
 ### Sync link
 
@@ -180,7 +201,7 @@ OPNsense numbers extra interfaces in the order you add them. Rules copied betwee
 | `lan` | Management, `bge0` |
 | `opt1` | Synchronization, `bge1` |
 | `opt2` | Starlink (WAN2) |
-| `opt3` onwards | The internal VLANs from Step 6 |
+| `opt3` onwards | The internal VLANs, in the order of the [VLAN list](#vlan-list) |
 
 **Follow this order on each firewall:**
 
@@ -300,7 +321,10 @@ Skip to the check if `lagg0` already has all four ports.
 
    A port that is missing from the list is still assigned somewhere. Remove that assignment first.
 2. Select **Apply**.
-3. On the switch, put the four matching ports in one LACP group in active mode, set as a trunk that carries only the VLANs you need. Every VLAN is tagged, with no untagged (native) VLAN. If the switch requires one, use an otherwise unused VLAN.
+3. On the switch, put the four matching ports in one LACP group in active mode, set as a trunk that carries only the VLANs in the [VLAN list](#vlan-list): 1, 2, 5 to 14 and 16. Every VLAN is tagged, with no untagged (native) VLAN. If the switch requires one, use an otherwise unused VLAN.
+
+   Many switches send VLAN 1 untagged unless told otherwise, so check that it is tagged here. Leave VLAN 67 off this trunk.
+4. **Check the whole path to the access point.** The links between the switches must carry its VLANs too: 2, 5, 6, 7, 9, 10, 11 and 14, tagged. A VLAN missing on any one link does not work on Wi-Fi.
 
 **Check:** in the shell, `ifconfig lagg0` shows `status: active` and four `laggport` lines, each with `ACTIVE,COLLECTING,DISTRIBUTING`.
 
@@ -310,9 +334,9 @@ The 40 Gbps is a combined total. Any single connection is still limited to one 1
 
 ## Step 6: VLANs
 
-For each VLAN in the worksheet:
+Work through the [VLAN list](#vlan-list) from top to bottom, with the names and addresses from the private network plan. For each VLAN except 1:
 
-1. In **Interfaces → Devices → VLAN**, add an entry with **Parent** `lagg0`, the **VLAN tag**, and a clear description. For **Device**, a name such as `vlan0.20` for tag 20 makes it easy to recognise. Select **Apply**.
+1. In **Interfaces → Devices → VLAN**, add an entry with **Parent** `lagg0`, the **VLAN tag**, and a clear description. For **Device**, a name such as `vlan0.5` for tag 5 makes it easy to recognise. Select **Apply**.
 2. In **Interfaces → Assignments**, add an interface:
 
    | Option | Value |
@@ -322,7 +346,7 @@ For each VLAN in the worksheet:
    | Lock | On, to guard against removing it by accident |
    | Description | The VLAN name |
    | IPv4 Configuration Type | Static IPv4 |
-   | IPv4 address | This server's address from the worksheet, with its prefix length. The network must be in a private range, or the router drops its traffic |
+   | IPv4 address | This server's address from the plan, with **that network's prefix length**. VLAN 16 is larger than the others. The network must be in a private range, or the router drops its traffic |
 
 3. Select **Save**, then **Apply**.
 4. In **Interfaces → Virtual IPs → Settings**, add the shared gateway address:
@@ -333,13 +357,28 @@ For each VLAN in the worksheet:
    | Interface | The VLAN |
    | Network / Address | The `.1` address, with the same prefix length as the interface |
    | Password | A random password, the same on both firewalls. Store it privately |
-   | VHID Group | A number from 1 to 255, different for each VLAN and the same on both firewalls. WAN and WAN2 already use 1 and 2 |
+   | VHID Group | From the VLAN list, the same on both firewalls |
    | Advbase | `1` |
    | Advskew | `0` on the primary, `100` on the secondary. The lower number wins when both are on |
 
-Create and test one VLAN before adding the rest. **Create them in the same order on both firewalls.** OPNsense numbers them `opt3`, `opt4` and so on, after Synchronization and WAN2, and settings copied between the two only fit if those numbers match.
+Create and test one VLAN before adding the rest. After each one, check that its identifier matches the VLAN list. If you already have internal VLANs with other identifiers, keep them, and use the same order on the other firewall instead.
 
 **Check:** a device with a static address in the VLAN appears in **Interfaces → Diagnostics → ARP Table** on the right interface after you ping the firewall from it. The ping itself fails until Step 9, because a new interface has no rules allowing traffic in. **Interfaces → Virtual IPs → Status** shows the shared address as MASTER while this is the only firewall on.
+
+### Management network
+
+The firewalls are the gateway for the management network too. In **Interfaces → Virtual IPs → Settings**, add its shared address with the same options as above, on the management interface (LAN), with VHID `167`. Keep using each firewall's own address to open its web interface, so that you always know which one you are on.
+
+### VLAN 1
+
+VLAN 1 is only for setting up new devices that arrive with a factory address. It carries **two networks**, and the firewalls deliberately use high addresses there instead of `.1` to `.3`, because many new devices arrive with those. Take all of its addresses from the plan.
+
+1. Add the VLAN and its interface as above, with this firewall's own address in the **first** network.
+2. In **Interfaces → Virtual IPs → Settings**, add this firewall's own address in the **second** network, with the mode **IP Alias** and no VHID. OPNsense does not copy these addresses, so do this on each firewall.
+3. Add a CARP address for each network: VHID `101` for the first and `201` for the second.
+4. Leave this VLAN out of the DHCP steps.
+
+**Before you do this,** make sure that no other interface still has an address in either network, such as OPNsense's default `192.168.1.1`.
 
 ## Step 7: Management access
 
@@ -399,9 +438,18 @@ Disabling root blocks its login in the web interface, at the console and over SS
 OPNsense uses **Dnsmasq** for DHCP by default and recommends it below about 1,000 devices. **Unbound** answers DNS queries.
 
 1. **Make sure nothing else hands out addresses on the VLAN.** Two DHCP servers on one network cause faults that are hard to trace.
-2. In **Services → Dnsmasq DNS & DHCP → General**, add the VLAN interfaces to **Interface**, and leave **DHCP register firewall rules** on so that DHCP works without a rule of your own.
-3. In **DHCP ranges**, add a range for each VLAN, with **Disable HA sync** on. Leave out the addresses reserved in Step 4. **Give the two firewalls ranges that do not overlap,** because they do not share their lists of issued addresses.
-4. In **DHCP options**, set `router[3]` and `dns-server[6]` for each VLAN to its shared `.1` address. By default, Dnsmasq hands out the firewall's own address, which stops working after a takeover.
+2. In **Services → Dnsmasq DNS & DHCP → General**, add the VLAN interfaces and the management interface to **Interface**, except VLAN 1, and leave **DHCP register firewall rules** on so that DHCP works without a rule of your own.
+3. In **DHCP ranges**, add a range for each of these networks, with **Disable HA sync** on. **Give the two firewalls ranges that do not overlap,** because they do not share their lists of issued addresses. The plan has one range for each network, so split it:
+
+   | Network | Primary | Secondary |
+   | --- | --- | --- |
+   | VLANs 2 and 5 to 14 | `.100` to `.199` | `.200` to `.254` |
+   | VLAN 16 | The lower half of its range | The upper half |
+   | Management (67) | The lower half of its range | The upper half |
+   | VLAN 1 and WireGuard | None | None |
+
+   Fixed addresses in the plan stay outside all of these ranges.
+4. In **DHCP options**, set `router[3]` and `dns-server[6]` for each network to its shared `.1` address. By default, Dnsmasq hands out the firewall's own address, which stops working after a takeover.
 5. In **General**, turn on **Disable HA sync**. On the secondary only, set **DHCP reply delay** to `10`, so that the primary answers first when both are on.
 6. In **DHCP ranges**, check for leftover ranges from the wizard or first boot, such as `192.168.1.100` to `192.168.1.199`. Delete any you do not want.
 7. In **Services → Unbound DNS → General**, check that the resolver is enabled.
@@ -423,7 +471,7 @@ In **Firewall → Rules**, add these two rules for the Synchronization interface
 
 ### VLANs
 
-The first matching rule wins. In **Firewall → Rules**, add these for each VLAN, in this order, with direction **in** and the VLAN's own network as the source:
+The first matching rule wins. In **Firewall → Rules**, add these for every VLAN in the [VLAN list](#vlan-list), in this order, with direction **in** and the VLAN's own network as the source:
 
 | Order | Action | Destination | Protocol and port | Gateway | Purpose |
 | --- | --- | --- | --- | --- | --- |
@@ -433,6 +481,8 @@ The first matching rule wins. In **Firewall → Rules**, add these for each VLAN
 | 4 | Pass | Specific hosts in other VLANs | As needed | Default | Your exceptions |
 | 5 | Block | An alias holding all private networks | Any | | Keeps VLANs apart |
 | 6 | Pass | Any | Any | `XFINITY_FIRST` or `STARLINK_FIRST` | Internet access |
+
+**VLAN 1 is different:** devices there still have factory passwords. Give it rules 1 to 3 and 5 only, and turn rule 6 on just while a new device needs the internet.
 
 For rule 5, first create the alias in **Firewall → Aliases**, with type **Network(s)** and the contents `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`.
 
@@ -513,7 +563,7 @@ Both devices use `192.168.100.1`. The dish keeps that address, because the Starl
 
 The app uses ports 9200 and 9201, according to community reports rather than Starlink's documentation. All other VLANs stay locked out, because their rule 5 blocks both addresses.
 
-**Check:** open the app on your phone while it is on Wi-Fi, and both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because the router sends replies to the shared address.
+**Check:** open the app on your phone while it is on Wi-Fi, and both pages from a computer on the management network. Its gateway must be the management network's shared address, not one firewall's own, because the router sends replies to whichever firewall is MASTER.
 
 ### Publish a game server
 
@@ -557,7 +607,7 @@ Only while you need it, and only after the VLAN rules above work. **The port for
 **Check after the reboot:**
 
 - [ ] `ifconfig ixl0` shows no address, and `lagg0` has four active ports.
-- [ ] Every VLAN interface has its address in **Interfaces → Overview**.
+- [ ] Every VLAN in the [VLAN list](#vlan-list) has its address and the right identifier in **Interfaces → Overview**.
 - [ ] The Step 9 checks still pass.
 - [ ] `zpool status zroot` shows ONLINE with no errors.
 
