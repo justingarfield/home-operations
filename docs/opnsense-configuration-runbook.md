@@ -1,6 +1,6 @@
 # OPNsense configuration runbook
 
-_Last updated: December 26, 2026_
+_Last updated: December 27, 2026_
 
 This runbook configures an OPNsense 26.7 firewall after it has been installed. It starts where the [encrypted install runbook](opnsense-encrypted-zfs-install-runbook.md) reaches the setup wizard (Phase 5), and replaces the wizard and update instructions there. Keep using the install runbook for its cold start and disk tests.
 
@@ -269,28 +269,20 @@ OPNsense allows the CARP messages by itself, so WAN and WAN2 need no rules for t
 - [ ] **System → Gateways → Configuration** shows both gateways online, with `XFINITY` marked **(active)**.
 - [ ] **Interfaces → Virtual IPs → Status** shows both shared addresses as MASTER while this is the only firewall on.
 
-### Outbound address translation
+### Turn off address translation
 
-Traffic from internal networks must leave with the **shared** address of the connection it uses. OPNsense normally uses the firewall's own one, and connections would then break whenever the other firewall takes over.
+The MikroTik router translates internal addresses to the provider's address. OPNsense passes them on unchanged, so that traffic is translated only once in your home.
 
-1. In **Firewall → Aliases**, add `internal_networks`, with type **Network(s)**. List each internal network that needs internet access, one by one.
+1. In **Firewall → NAT → Source NAT**, choose **Disable Source NAT rule generation** and apply it.
+2. Delete any Source NAT rules you added from an earlier version of this step, and the `internal_networks` alias with them.
 
-   **Do not use broad ranges such as `172.16.0.0/12` here.** They can include the WAN networks themselves. The firewall's own traffic would then use the shared address too, and the backup firewall could not download updates.
-2. In **Firewall → NAT → Source NAT**, choose **Manual** rule generation and add one rule for each connection:
+**Do this on both firewalls, before you rely on failover.** The default, automatic mode uses the firewall's own address, and connections would then break whenever the other firewall takes over.
 
-   | Option | Xfinity | Starlink |
-   | --- | --- | --- |
-   | Interface | WAN | WAN2 |
-   | Version, protocol | IPv4, any | IPv4, any |
-   | Source Address | `internal_networks` | `internal_networks` |
-   | Destination Address | any | any |
-   | Translate Source IP | `172.31.255.4` | `172.31.255.12` |
+**How replies find their way back:** the router sends everything for your internal networks to the **shared** address of the connection it came from. Whichever firewall is in charge holds those addresses. The router already covers all private ranges (`10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`), so **a new VLAN needs no change on the router** as long as its network is inside one of them.
 
-**With manual rules, a new VLAN has no internet access until you add its network to `internal_networks`.**
+**Check:** after Step 9, open a website from a device on a VLAN. **Firewall → Diagnostics → States** shows the connection leaving through the expected WAN with the device's own address, not translated.
 
-**Check:** after Step 9, open a website from a device on a VLAN. **Firewall → Diagnostics → States** shows its connection leaving with the shared address of the expected connection.
-
-**Traffic is translated twice,** once here and once on the router. Ordinary browsing and streaming are not affected. To let people reach a server from the internet, see [Publish a game server](#publish-a-game-server).
+To let people reach a server from the internet, see [Publish a game server](#publish-a-game-server).
 
 ## Step 5: LACP bond
 
@@ -330,7 +322,7 @@ For each VLAN in the worksheet:
    | Lock | On, to guard against removing it by accident |
    | Description | The VLAN name |
    | IPv4 Configuration Type | Static IPv4 |
-   | IPv4 address | This server's address from the worksheet, with its prefix length |
+   | IPv4 address | This server's address from the worksheet, with its prefix length. The network must be in a private range, or the router drops its traffic |
 
 3. Select **Save**, then **Apply**.
 4. In **Interfaces → Virtual IPs → Settings**, add the shared gateway address:
@@ -480,8 +472,6 @@ DNS lookups are not affected, because the firewall makes those itself.
 
 These rules are for IPv4. If you turn on IPv6 for a VLAN, it needs equivalent rules, because rule 5 does not match IPv6 addresses.
 
-Each VLAN also needs its network in the `internal_networks` alias from Step 4b, or it has no internet access.
-
 **Check from a device on each VLAN:**
 
 - [ ] It resolves names and reaches the internet.
@@ -510,8 +500,7 @@ Both devices use `192.168.100.1`. The dish keeps that address, because the Starl
    | `192.168.100.1/32` | `STARLINK` |
    | `192.168.101.1/32` | `XFINITY` |
 
-2. Check that the management network and the phone's VLAN are in the `internal_networks` alias.
-3. In **Firewall → Rules**, add these for the management interface (LAN), above any rule that blocks private networks or sets a gateway:
+2. In **Firewall → Rules**, add these for the management interface (LAN), above any rule that blocks private networks or sets a gateway:
 
    | Action | Source | Destination | Port | Gateway |
    | --- | --- | --- | --- | --- |
@@ -520,35 +509,36 @@ Both devices use `192.168.100.1`. The dish keeps that address, because the Starl
 
    **Leave the gateway at the default.** The routes already choose the connection, and a gateway here could make the rule disappear during an outage if **Skip rules when gateway is down** is on.
 
-4. For the Starlink app, add the first of these rules to the VLAN your phone is on, as an exception (rule 4), with that VLAN's network as the source. To limit it to certain phones, use their fixed addresses instead.
+3. For the Starlink app, add the first of these rules to the VLAN your phone is on, as an exception (rule 4), with that VLAN's network as the source. To limit it to certain phones, use their fixed addresses instead.
 
 The app uses ports 9200 and 9201, according to community reports rather than Starlink's documentation. All other VLANs stay locked out, because their rule 5 blocks both addresses.
 
-**Check:** open the app on your phone while it is on Wi-Fi, and both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because replies go to the shared address.
+**Check:** open the app on your phone while it is on Wi-Fi, and both pages from a computer on the management network. It must use the firewall as its gateway. While both firewalls are on, that has to be the one that is MASTER, because the router sends replies to the shared address.
 
 ### Publish a game server
 
-Only while you need it, and only after the VLAN rules above work. A port has to be opened twice: on the MikroTik router, as described in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md), and here.
+Only while you need it, and only after the VLAN rules above work. **The port forward itself is on the MikroTik router,** as described in the [gateways and switch runbook](wan-gateways-and-switch-runbook.md). It sends players straight to the server's internal address. OPNsense only needs a rule that lets them in, and no port forward.
 
 1. **Give game servers their own VLAN,** with the rules above. A server that is open to the internet is the most likely way in, and rule 5 then keeps an intruder away from your other networks. Do not add exceptions (rule 4) from this VLAN to the others.
 2. Give the server a fixed address in that VLAN, outside both DHCP ranges, with the shared `.1` address as its gateway.
-3. In **Firewall → NAT → Destination NAT**, add a rule:
+3. In **Firewall → Rules**, add a rule for the **WAN** interface:
 
    | Option | Value |
    | --- | --- |
-   | Interface | WAN |
+   | Action, direction | Pass, in |
    | Version | IPv4 |
    | Protocol, Destination Port | Exactly what the game's documentation lists |
-   | Destination Address | The **shared** WAN address, `172.31.255.4` in the example |
-   | Redirect Target IP | The server's address |
-   | Redirect Target Port | The same port |
-   | Firewall rule | Register rule. This adds the matching rule that lets the traffic in |
+   | Source | Any |
+   | Destination Address | The **server's own address**, not the shared WAN address |
+   | Gateway, Reply-to | Leave at the default |
+
+   With those defaults, replies leave through Xfinity, where the players came in, whatever rule 6 says.
 
 4. On the primary, synchronize, so that the port also works while the secondary is in charge.
 
 **Check:** someone outside your network can join. Players reach the server over Xfinity only, so it is unreachable while Xfinity is down. Use `XFINITY_FIRST` in rule 6 for this VLAN, so that the server's own connections normally show the same public address. Inside your network, connect to the server's own address.
 
-**When you stop hosting,** disable the rule here and on the router, then synchronize.
+**When you stop hosting,** disable the rule here and the port forward on the router, then synchronize.
 
 ## Step 10: Maintenance settings
 
@@ -622,7 +612,7 @@ Do this once both firewalls have passed Step 11, and both have the Synchronizati
    | Disable preempt (advanced) | Off | Off |
 
    With **Disable preempt** off, all shared addresses move together.
-3. **On the primary only,** fill in the rest of the same page. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT, virtual IPs, Unbound DNS and **Static Routes**. Static Routes includes the gateways, gateway groups and the routes to the modem and dish, which the copied rules need. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port.
+3. **On the primary only,** fill in the rest of the same page. Set **Synchronize Config** to the secondary's address on the Synchronization link, enter the `config-sync` user in **Remote System Username** and **Remote System Password**, and choose the services to copy. Start with aliases, firewall rules, NAT (which includes its disabled setting), virtual IPs, Unbound DNS and **Static Routes**. Static Routes includes the gateways, gateway groups and the routes to the modem and dish, which the copied rules need. Leave **Users and Groups** out: it replaces the secondary's accounts with the primary's, which would delete the sync account unless the primary has it too. Both firewalls must use the same web interface protocol and port.
 4. On the primary, go to **System → High Availability → Status** and synchronize. **Check:** the primary's rules and aliases appear on the secondary, and its shared addresses have Advskew `100`. OPNsense adds 100 to the primary's number when it copies them.
 
 **Never fill in Synchronize Config on the secondary.** It could then overwrite the primary. Interfaces, VLANs and the bond are not copied, so make those changes on both by hand.
@@ -636,7 +626,7 @@ Do this at a quiet time, with both firewalls on.
 3. **Check:** every shared address is MASTER on the secondary, the ping misses a few replies at most, and the download continues.
 4. On the primary, select **Leave Persistent CARP Maintenance Mode**. **Check:** every shared address returns to the primary, and the download still continues.
 
-If the internet stops but the addresses moved, check that both Source NAT rules use the shared addresses on both firewalls. If only existing connections drop, check the PFSYNC rule and the peer addresses.
+If the internet stops but the addresses moved, check that Source NAT is disabled on both firewalls, and that the router sends replies to the shared addresses. If only existing connections drop, check the PFSYNC rule and the peer addresses.
 
 ## Changes and upgrades
 
@@ -699,7 +689,7 @@ Between steps 2 and 5 the versions differ. After a major upgrade, connections ma
 - [Setup wizard](https://docs.opnsense.org/manual/wizard.html), [VLAN and LAGG setup](https://docs.opnsense.org/manual/how-tos/vlan_and_lagg.html), [devices](https://docs.opnsense.org/manual/other-interfaces.html) and [interface settings](https://docs.opnsense.org/manual/interfaces_settings.html)
 - [Administration settings](https://docs.opnsense.org/manual/settingsmenu.html), [DHCP](https://docs.opnsense.org/manual/dhcp.html), [firewall rules](https://docs.opnsense.org/manual/firewall.html), [snapshots](https://docs.opnsense.org/manual/snapshots.html) and [backups](https://docs.opnsense.org/manual/backups.html)
 - [Two internet connections](https://docs.opnsense.org/manual/how-tos/multiwan.html), [gateways](https://docs.opnsense.org/manual/gateways.html), [skipping rules when a gateway is down](https://docs.opnsense.org/manual/firewall_settings.html) and [address translation](https://docs.opnsense.org/manual/nat.html)
-- [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html), including the shared address for outbound traffic and the upgrade order
+- [High availability](https://docs.opnsense.org/manual/hacarp.html) and [CARP setup](https://docs.opnsense.org/manual/how-tos/carp.html), including the upgrade order. That guide translates outbound traffic to the shared address, which this setup leaves to the router
 - OPNsense 26.7 source: [console interface assignment](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/console.inc) and [anti-lockout rule](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/filter.lib.inc), and [account handling](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/auth.inc)
 - OPNsense 26.7 kernel source: [handling of 169.254 addresses](https://github.com/opnsense/src/blob/stable/26.7/sys/netinet/ip_input.c)
 - OPNsense 26.7 source for the sync account: [login check](https://github.com/opnsense/core/blob/stable/26.7/src/www/xmlrpc.php), [privilege definition](https://github.com/opnsense/core/blob/stable/26.7/src/opnsense/mvc/app/models/OPNsense/Core/ACL/ACL.xml) and [what a sync may change](https://github.com/opnsense/core/blob/stable/26.7/src/etc/inc/xmlrpc/legacy.inc)
