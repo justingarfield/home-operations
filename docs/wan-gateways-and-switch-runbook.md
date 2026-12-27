@@ -217,7 +217,7 @@ Do this at a desk, with **only a laptop connected**, to the port that will becom
    /ip/address/add interface=mgmt address=<management-address>/<prefix>
    ```
 
-   The RB5009 and the spare CRS305 each need their own address. The real ones are in the private repository, in `docs/network-addresses.md`.
+   The RB5009 and the spare CRS305 each need their own address. The real ones are in the private repository, on the [Layer 3 page](https://github.com/justingarfield/home-operations-private/blob/main/docs/layer-3-network-plan.md).
 
 4. Allow discovery and MAC access on `mgmt` only. MAC access there is your way back in if the address is wrong:
 
