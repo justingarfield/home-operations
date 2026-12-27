@@ -538,7 +538,7 @@ Only while you need it, and only after the VLAN rules above work. **The port for
 
 **Check:** someone outside your network can join. Players reach the server over Xfinity only, so it is unreachable while Xfinity is down. Use `XFINITY_FIRST` in rule 6 for this VLAN, so that the server's own connections normally show the same public address. Inside your network, connect to the server's own address.
 
-**When you stop hosting,** disable the rule here and the port forward on the router, then synchronize.
+**When you stop hosting,** disable the rule here and the port forward on the router, then synchronize. That only stops new connections. To disconnect players who are still connected, clear the connections to the server's address on the router, with the command in its runbook, or in **Firewall → Diagnostics → States** here.
 
 ## Step 10: Maintenance settings
 
