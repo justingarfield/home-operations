@@ -102,12 +102,13 @@ These tests do not include address translation, so real speeds will be lower on 
 
 | Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
-| `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus3` |
+| `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus1` |
 | `wan-starlink` | Starlink router, either Ethernet port | `ether2` (1 Gbps) | `sfp-sfpplus2` |
-| `fw-primary` | Primary `igc0` | `sfp-sfpplus1`, with a copper module | `sfp-sfpplus1` |
+| `fw-primary` | Primary `igc0` | `sfp-sfpplus1`, with a copper module | `sfp-sfpplus3` |
 | `fw-secondary` | Secondary `igc0` | `ether3` (1 Gbps) | `sfp-sfpplus4` |
 | `mgmt` | Access (untagged) port in the management VLAN, on the internal network | `ether8` (1 Gbps) | `ether1` |
 
+- **SFP+ 1 has a different job on each device:** the primary firewall on the RB5009, and the modem on the CRS305. Check the port when you swap them.
 - On the RB5009, both providers share about 940 Mbps while the secondary is active. That only applies during changes or a failure.
 - Use Cat 5e or better.
 - Put the MikroTik, modem and Starlink router on the UPS with the firewalls.
@@ -118,7 +119,7 @@ The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 a
 
 - **Not confirmed in either device.** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. If it does not work there, connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
 - **The MikroTik will probably show 10 Gbps** whatever the cable is doing, because the module picks the cable speed itself. Check the real speed at the other end.
-- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **If you ever run the CRS305 with all four, point a small fan at it.**
+- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **The CRS305 uses all four, so point a small fan at it whenever it is running.**
 
 To see each module's model, temperature and link:
 
@@ -190,9 +191,9 @@ Do this at a desk, with **only a laptop connected**, to the port that will becom
 
    ```
    /interface/ethernet
-   set [find default-name=sfp-sfpplus3] name=wan-xfinity
+   set [find default-name=sfp-sfpplus1] name=wan-xfinity
    set [find default-name=sfp-sfpplus2] name=wan-starlink
-   set [find default-name=sfp-sfpplus1] name=fw-primary
+   set [find default-name=sfp-sfpplus3] name=fw-primary
    set [find default-name=sfp-sfpplus4] name=fw-secondary
    set [find default-name=ether1] name=mgmt
    ```
