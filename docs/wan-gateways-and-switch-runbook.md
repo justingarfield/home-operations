@@ -1,6 +1,6 @@
 # WAN gateways and MikroTik router runbook
 
-_Last updated: December 27, 2026_
+_Last updated: December 28, 2026_
 
 This runbook connects two internet services to both OPNsense firewalls through a MikroTik router. It covers the cable modem, the Starlink kit and the MikroTik. Everything done inside OPNsense, such as its WAN addresses, CARP and firewall rules, is in the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 
@@ -117,8 +117,9 @@ These tests do not include address translation, so real speeds will be lower on 
 
 The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. The RB5009 needs one, for the primary. Leave the others with the spare, which would use all four.
 
-- **Not confirmed in either device.** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. If it does not work there, connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
-- **The MikroTik will probably show 10 Gbps** whatever the cable is doing, because the module picks the cable speed itself. Check the real speed at the other end.
+- **In the CRS305, the Starlink port works only at a fixed `1G-baseX`,** with auto-negotiation off. Seen on December 28, 2026. The other three ports, and the RB5009, are not confirmed.
+- **If a module does not work in the RB5009:** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. Connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
+- **The speed that the MikroTik shows may not be the cable's.** Check the real speed at the other end.
 - **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **The CRS305 uses all four, so point a small fan at it whenever it is running.**
 
 To see each module's model, temperature and link:
@@ -127,14 +128,24 @@ To see each module's model, temperature and link:
 /interface/ethernet/monitor [find where default-name~"sfp"] once
 ```
 
-**If a module does not link,** try these on its port, one at a time:
+**On the CRS305, set the Starlink port like this:**
 
 ```
-/interface/ethernet/set <port> sfp-ignore-rx-los=yes
-/interface/ethernet/set <port> auto-negotiation=no speed=10G-baseCR
+/interface/ethernet/set wan-starlink auto-negotiation=no speed=1G-baseX
 ```
 
-If RouterOS rejects that speed, press Tab after `speed=` to list the ones it accepts, and choose a 10 Gbps one.
+What the other settings did on that port:
+
+| Setting | Result |
+| --- | --- |
+| Auto-negotiation | No link |
+| `10G-baseT`, `10G-baseCR` or `10G-baseSR-LR`, fixed | No link |
+| `1G-baseT-full`, fixed | Link, but nothing received |
+| `1G-baseX`, fixed | Works |
+
+**A link does not prove that data passes.** Check that the port's **Rx** counter goes up as well as **Tx**.
+
+**If another module does not work,** try fixed speeds on its port, one at a time. The modem and the primary firewall need more than 1 Gbps, so try `2.5G-baseX` there before `1G-baseX`, which would limit them to 1 Gbps. If RouterOS rejects a speed, press Tab after `speed=` to list the ones it accepts.
 
 **If one direction is much slower,** the MikroTik may be sending faster than the cable side can carry. Let the module pause it:
 
@@ -569,6 +580,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 | Symptom | Try |
 | --- | --- |
 | Xfinity gives no address | Restart the modem. It may still remember another device |
+| Starlink gives no address | If **Rx** on its port stays at 0, set the speed as in [Copper modules](#copper-modules). Otherwise, plug a laptop into the Starlink router. If the laptop gets an address starting `100.`, restart that router before reconnecting the MikroTik |
 | Starlink gives a `192.168.` address | Check bypass mode, then restart the Starlink router |
 | A provider is bound, but its link has no internet | `/ip/route/print where dst-address=0.0.0.0/0` should show one default route in `to-xfinity` and one in `to-starlink`. If one is missing, use **Release** in **IP → DHCP Client** |
 | OPNsense marks a provider as down while it works | The test address may be down. Ping it from the router, and choose another in OPNsense if this recurs |
