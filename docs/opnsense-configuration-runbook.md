@@ -1,6 +1,6 @@
 # OPNsense configuration runbook
 
-_Last updated: December 27, 2026_
+_Last updated: December 28, 2026_
 
 This runbook configures an OPNsense 26.7 firewall after it has been installed. It starts where the [encrypted install runbook](opnsense-encrypted-zfs-install-runbook.md) reaches the setup wizard (Phase 5), and replaces the wizard and update instructions there. Keep using the install runbook for its cold start and disk tests.
 
@@ -321,7 +321,7 @@ Skip to the check if `lagg0` already has all four ports.
 
    A port that is missing from the list is still assigned somewhere. Remove that assignment first.
 2. Select **Apply**.
-3. On the switch, put the four matching ports in one LACP group in active mode, set as a trunk that carries only the VLANs in the [VLAN list](#vlan-list): 1, 2, 5 to 14 and 16. Every VLAN is tagged, with no untagged (native) VLAN. If the switch requires one, use an otherwise unused VLAN.
+3. On the switch, put the four matching ports in one LACP group in active mode, set as a trunk that carries only the VLANs in the [VLAN list](#vlan-list): 1, 2, 5 to 14 and 16. Every VLAN is tagged, with no untagged (native) VLAN. If the switch requires one, use an otherwise unused VLAN. The commands for the MikroTik CRS326 are in the [aggregation switch runbook](aggregation-switch-runbook.md).
 
    Many switches send VLAN 1 untagged unless told otherwise, so check that it is tagged here. Leave VLAN 67 off this trunk.
 4. **Check the whole path to the access point.** The links between the switches must carry its VLANs too: 2, 5, 6, 7, 9, 10, 11 and 14, tagged. A VLAN missing on any one link does not work on Wi-Fi.
