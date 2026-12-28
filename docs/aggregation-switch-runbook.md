@@ -130,7 +130,7 @@ Connect **only a laptop**, to `ether1`.
 
    ```
    /ip/service/disable telnet,ftp,www,www-ssl,api,api-ssl,reverse-proxy
-   /ip/service/set winbox,ssh address=<management-network>/<prefix>
+   /ip/service/set winbox,ssh available-from=<management-network>/<prefix>
    /ip/ssh/set strong-crypto=yes
    ```
 
@@ -238,7 +238,7 @@ Set these before plugging in, so that no link comes up half configured:
 | --- | --- |
 | Both firewalls | `lagg0` with all four SFP+ ports, as in Step 5 of the [OPNsense configuration runbook](opnsense-configuration-runbook.md#step-5-lacp-bond) |
 | Access switch | SFP+ 1 to 4 in one LACP group: active mode, slow (long) timeout, trunk, VLANs 1, 2, 5 to 14 and 16. **VLAN 1 must be tagged.** If it needs a native VLAN, use an otherwise unused one |
-| PoE switch | SFP+ 1 to 4 in one LACP group: active mode, slow timeout, VLAN 16 tagged. Its management port must be outside the bridge that holds the bond |
+| PoE switch | SFP+ 1 to 4 in one LACP group: active mode, slow timeout, VLAN 16 tagged. Its management port must be outside the bridge that holds the bond. See the [PoE switch runbook](poe-switch-runbook.md) |
 
 ### Plug in one device at a time
 
