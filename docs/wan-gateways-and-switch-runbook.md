@@ -6,7 +6,7 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. On the real hardware, only the RouterOS update of the RB5009 and the Starlink module's speed have been confirmed. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, and simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
+**Status:** this is a plan, checked against vendor documentation where noted. On the RB5009, Steps 1 to 5 were completed on December 30, 2026. On the CRS305, only the Starlink module's speed has been confirmed. Steps 6 to 9 are not confirmed on either. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
 
 **Device:** a MikroTik RB5009UG+S+IN, ordered on December 26, 2026. The CRS305-1G-4S+IN already owned becomes the spare. The configuration is the same for both. Only the port names in Step 3 differ.
 
@@ -115,10 +115,19 @@ These tests do not include address translation, so real speeds will be lower on 
 
 ### Copper modules
 
-The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. The RB5009 needs one, for the primary. Leave the others with the spare, which would use all four.
+The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. They stay with the spare CRS305, which uses all four. The RB5009 has an **FS SFP-10G-T** (10GBASE-T, 30 m) in its SFP+ port, for the primary.
 
 - **In the CRS305, the Starlink port works only at a fixed `1G-baseX`,** with auto-negotiation off. Seen on December 28, 2026. The other three ports, and the RB5009, are not confirmed.
-- **If a module does not work in the RB5009:** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. Connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
+- **Check the FS module's speed before relying on it.** FS lists the SFP-10G-T for 10 Gbps only, and the firewall's `igc0` runs at 2.5 Gbps at most. If `igc0` shows no link in Step 8:
+  - **For now,** move the primary's cable to `ether4`, at 1 Gbps, and add that port beside the other two:
+
+    ```
+    /interface/ethernet/set [find default-name=ether4] name=fw-primary-1g
+    /interface/bridge/port/add bridge=bridge-fw interface=fw-primary-1g frame-types=admit-only-vlan-tagged
+    /interface/bridge/vlan/set [find bridge=bridge-fw dynamic=no] tagged=bridge-fw,fw-primary,fw-primary-1g,fw-secondary
+    ```
+
+  - **For the full speed,** use a module listed for 2.5 Gbps: MikroTik's S+RJ10, which MikroTik lists as compatible with the RB5009, or FS's multi-speed SFP-10GM-T.
 - **The speed that the MikroTik shows may not be the cable's.** Check the real speed at the other end.
 - **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **The CRS305 uses all four, so point a small fan at it whenever it is running.**
 
@@ -622,6 +631,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 - Starlink: [Standard 4 setup guide](https://starlink.com/public-files/installation_guide_standard4_kit.pdf). From third parties, because Starlink's support articles could not be read: [bypass mode on both routers](https://speedify.com/blog/satellite-internet/starlink-bypass-mode/), [bypass mode on the Router 3](https://www.satelliteinternet.com/resources/starlink-router-bypass-mode/), [reaching the dish in bypass mode](https://zuralink.ng/starlink-bypass-mode-own-router/), [the same from a forum](https://community.home-assistant.io/t/starlink-in-bypass-mode-with-udm-pro/535929) and [Starlink with OPNsense](https://kb.protectli.com/?p=95807)
 - RB5009: [product page and speed tests](https://mikrotik.com/product/rb5009ug_s_in), [manual](https://manual.mikrotik.com/hardware/rb5009ug-plus-s-plus-in), [module compatibility](https://manual.mikrotik.com/docs/wired-connections/mikrotik-wired-interface-compatibility) and [a similar copper module in one](https://forum.mikrotik.com/t/rb5009-and-10gtek-asf-10g2-t-link-failures/268533)
 - CRS305: [product page and speed tests](https://mikrotik.com/product/crs305_1g_4s_in), [manual](https://manual.mikrotik.com/hardware/crs305-1g-4s-plus-in), [forum estimate as a router](https://forum.mikrotik.com/t/is-crs305-1g-4s-in-fast-enough-for-1000mbit-home-router/163705) and [copper modules at lower speeds](https://forum.mikrotik.com/t/crs305-1g-4s-in-w-at-t-5gbps-horrible-upload-speed/157377)
+- FS modules: [SFP-10G-T](https://img-en.fs.com/file/datasheet/10g-t-sfp-plus.pdf), [current 30 m version](https://resource.fs.com/mall/resource/cn_sfp-10g-t-30-data-sheet-20251128144358.pdf) and [multi-speed SFP-10GM-T](https://resource.fs.com/mall/doc/20230703171048mayfbu.pdf)
 - WT-SFP+-T: [Wintop listing for this model](https://www.wintopshop.com/shop/a/114.html) and [WTTOGTEC listing](https://home.woot.com/offers/wttogtec-transceiver), which does not name the model number
 - RouterOS: [upgrading](https://manual.mikrotik.com/docs/getting-started/installation-and-upgrade/upgrade/), [DHCP client](https://manual.mikrotik.com/docs/network-management/dhcp/client), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router), [S+RJ10 heat guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance) and [version 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
 - The address plan, firewall rule set, one routing table per provider, CARP advice and recovery steps are general practice, not taken from vendor documentation
