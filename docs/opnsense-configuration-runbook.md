@@ -1,6 +1,6 @@
 # OPNsense configuration runbook
 
-_Last updated: December 28, 2026_
+_Last updated: December 30, 2026_
 
 This runbook configures an OPNsense 26.7 firewall after it has been installed. It starts where the [encrypted install runbook](opnsense-encrypted-zfs-install-runbook.md) reaches the setup wizard (Phase 5), and replaces the wizard and update instructions there. Keep using the install runbook for its cold start and disk tests.
 
@@ -56,11 +56,38 @@ Nothing changes until you select **Apply** on the last screen. If you changed th
 1. In **System → Snapshots**, create a snapshot named `before-update`.
 2. In **System → Firmware → Status**, check for updates and install them. Repeat until none are offered.
 3. If the update restarts the server, enter the encryption passphrase at the console.
-4. Once the server is back up and working, create a second snapshot in **System → Snapshots**, named `after-update`. This is the clean, updated system to return to if a later step goes wrong.
+4. Once the server is back up and working, create a second snapshot in **System → Snapshots**, named `after-update`. This is the clean, updated system to return to if a later step goes wrong. **Create it, but do not activate it.** See [Snapshots and reboots](#snapshots-and-reboots).
 
 **Check:** `opnsense-version` in the shell shows the version you expect. Both firewalls should end up on the same version.
 
 If the update included a new base system, refresh the boot loader on both disks as described in Phase 6 of the install runbook.
+
+### Snapshots and reboots
+
+**Reboots keep your settings.** You do not need a snapshot before each one.
+
+A snapshot in OPNsense is a complete copy of the system that the server can start from. The one you normally run is called `default`. Your changes are saved only in the copy that is running, and a snapshot stays as it was when you made it.
+
+**Creating a snapshot is safe. Activating one (the ✓ button) makes the server start from it at the next reboot,** with the settings it had when it was made. Only activate a snapshot when you want to go back to it.
+
+The **Active** column in **System → Snapshots**, or `bectl list` in the shell, shows which copy is in use:
+
+| Active | Meaning |
+| --- | --- |
+| `NR` | Running now, and used at the next reboot. This is normal for the copy you work in |
+| `N` | Running now, but the next reboot starts a different one |
+| `R` | Not running, but the next reboot starts it |
+| `-` | Not in use |
+
+**Check before every planned reboot, and after creating a snapshot:** `default` shows `NR`.
+
+**If your settings look old after a reboot,** the server probably started from a snapshot. Your later work is still in `default`, so do not delete it. This happened on the secondary after a power outage, and these steps brought the settings back:
+
+1. In the shell, run `bectl list`. If a snapshot shows `NR` instead of `default`, continue.
+2. If you have changed anything since the reboot, download the configuration from **System → Configuration → Backups** to look at later. Do not restore it, because that would overwrite the settings you are recovering.
+3. Run `bectl activate default`, then `bectl list` again. `default` now shows `R`.
+4. Reboot, and enter the encryption passphrase.
+5. Check that `default` shows `NR` and that your settings are back. Then repeat any changes from step 2 that you still need.
 
 ## Step 3: Reboot to clear the old LAN address
 
@@ -601,7 +628,7 @@ Only while you need it, and only after the VLAN rules above work. **The port for
 
 1. In **System → Configuration → Backups**, select **Encrypt this configuration file**, set a password and download the configuration.
 2. Store it off the server. **Never commit it to this repository, even encrypted.** It contains password hashes and keys.
-3. In **System → Snapshots**, create a snapshot named `configured`.
+3. In **System → Snapshots**, create a snapshot named `configured`. Do not activate it. `default` must still show `NR`.
 4. Reboot from the console and enter the passphrase.
 
 **Check after the reboot:**
@@ -699,7 +726,7 @@ The firewall being updated is never the one carrying traffic. Each one downloads
 1. On the primary, synchronize the settings.
 2. **Secondary first:** create a snapshot in **System → Snapshots**, install the updates, and enter the passphrase when it restarts. Check that it is BACKUP again for every address.
 3. On the primary, select **Enter Persistent CARP Maintenance Mode** in **Interfaces → Virtual IPs → Status**. The secondary takes over.
-4. Test on the secondary: internet access over both providers, DNS, a new DHCP lease and access between VLANs. **If something is wrong,** select **Leave Persistent CARP Maintenance Mode** on the primary, which is still on the old version, and go back to the secondary's snapshot.
+4. Test on the secondary: internet access over both providers, DNS, a new DHCP lease and access between VLANs. **If something is wrong,** select **Leave Persistent CARP Maintenance Mode** on the primary, which is still on the old version, and go back to the secondary's snapshot by activating it and rebooting.
 5. **Then the primary:** create a snapshot, install the updates, and enter the passphrase. Maintenance mode survives the restart, so it comes back as BACKUP.
 6. Check the primary, then select **Leave Persistent CARP Maintenance Mode**. It takes over again.
 7. Check that both show the same version, and synchronize once more.
