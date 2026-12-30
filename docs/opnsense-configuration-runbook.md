@@ -16,7 +16,7 @@ It is written for the secondary server first. Repeat it on the primary once the 
 | 2. Firmware update, then a snapshot | Done | |
 | 3. Reboot to clear the old LAN address | Done | |
 | 4. Plan and check the interfaces | In progress: `bge1` added as Synchronization with a `/29` address. The other assignments and the address plan are still to confirm | |
-| 4b. Internet connections | Part A (interfaces) can be done now. Part B waits for the MikroTik router | |
+| 4b. Internet connections | Part A (interfaces) can be done now. The MikroTik router is installed. Part B waits until it has an address from both providers | |
 | 5. LACP bond | | |
 | 6. VLANs | | |
 | 7. Management access | In progress: administrator created, root disabled. Console access still to confirm | |
