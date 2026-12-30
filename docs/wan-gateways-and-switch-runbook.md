@@ -6,7 +6,7 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. On the real hardware, only the RouterOS update of the RB5009 and the Starlink module's speed have been confirmed. The router configuration in Steps 3 to 5 was run on a virtual RouterOS 7.24.8 with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
+**Status:** this is a plan, checked against vendor documentation where noted. On the real hardware, only the RouterOS update of the RB5009 and the Starlink module's speed have been confirmed. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, and simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
 
 **Device:** a MikroTik RB5009UG+S+IN, ordered on December 26, 2026. The CRS305-1G-4S+IN already owned becomes the spare. The configuration is the same for both. Only the port names in Step 3 differ.
 
