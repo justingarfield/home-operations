@@ -100,6 +100,8 @@ These tests do not include address translation, so real speeds will be lower on 
 
 ### Port layout
 
+The RB5009 has been cabled this way since December 30, 2026.
+
 | Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
 | `wan-xfinity` | S34 modem, **2.5 Gbps** port | `ether1` (2.5 Gbps) | `sfp-sfpplus1` |
