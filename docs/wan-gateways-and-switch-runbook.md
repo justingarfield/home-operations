@@ -1,12 +1,12 @@
 # WAN gateways and MikroTik router runbook
 
-_Last updated: December 28, 2026_
+_Last updated: December 30, 2026_
 
 This runbook connects two internet services to both OPNsense firewalls through a MikroTik router. It covers the cable modem, the Starlink kit and the MikroTik. Everything done inside OPNsense, such as its WAN addresses, CARP and firewall rules, is in the [OPNsense configuration runbook](opnsense-configuration-runbook.md).
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. None of it has been tried on this hardware. The router configuration in Steps 3 to 5 was run on a virtual RouterOS 7.24.8 with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
+**Status:** this is a plan, checked against vendor documentation where noted. On the RB5009, Steps 1 to 5 were completed on December 30, 2026. On the CRS305, only the Starlink module's speed has been confirmed. Steps 6 to 9 are not confirmed on either. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
 
 **Device:** a MikroTik RB5009UG+S+IN, ordered on December 26, 2026. The CRS305-1G-4S+IN already owned becomes the spare. The configuration is the same for both. Only the port names in Step 3 differ.
 
@@ -115,10 +115,19 @@ These tests do not include address translation, so real speeds will be lower on 
 
 ### Copper modules
 
-The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. The RB5009 needs one, for the primary. Leave the others with the spare, which would use all four.
+The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 and 10 Gbps on the cable side. They stay with the spare CRS305, which uses all four. The RB5009 has an **FS SFP-10G-T** (10GBASE-T, 30 m) in its SFP+ port, for the primary.
 
 - **In the CRS305, the Starlink port works only at a fixed `1G-baseX`,** with auto-negotiation off. Seen on December 28, 2026. The other three ports, and the RB5009, are not confirmed.
-- **If a module does not work in the RB5009:** MikroTik lists its own S+RJ10 as compatible with the RB5009, but not this model. Forum reports on a similar 10Gtek copper module in an RB5009 are mixed. Connect the primary to `ether4` at 1 Gbps until you have an S+RJ10.
+- **Check the FS module's speed before relying on it.** FS lists the SFP-10G-T for 10 Gbps only, and the firewall's `igc0` runs at 2.5 Gbps at most. If `igc0` shows no link in Step 8:
+  - **For now,** move the primary's cable to `ether4`, at 1 Gbps, and add that port beside the other two:
+
+    ```
+    /interface/ethernet/set [find default-name=ether4] name=fw-primary-1g
+    /interface/bridge/port/add bridge=bridge-fw interface=fw-primary-1g frame-types=admit-only-vlan-tagged
+    /interface/bridge/vlan/set [find bridge=bridge-fw dynamic=no] tagged=bridge-fw,fw-primary,fw-primary-1g,fw-secondary
+    ```
+
+  - **For the full speed,** use a module listed for 2.5 Gbps: MikroTik's S+RJ10, which MikroTik lists as compatible with the RB5009, or FS's multi-speed SFP-10GM-T.
 - **The speed that the MikroTik shows may not be the cable's.** Check the real speed at the other end.
 - **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **The CRS305 uses all four, so point a small fan at it whenever it is running.**
 
@@ -157,29 +166,48 @@ What the other settings did on that port:
 
 Do this at a desk, with **only a laptop connected**, to the port that will become `mgmt`. **Do not connect the modem, Starlink or the firewalls until Step 5 is finished.** Until then the device has no firewall.
 
-1. Install [WinBox](https://mikrotik.com/download) on the laptop, and download the current **long-term** RouterOS package. Version 7.24.8 was released in December 2026. **The package differs by device: ARM64 for the RB5009, ARM for the CRS305.**
+1. Install [WinBox](https://mikrotik.com/download) on the laptop, and download the RouterOS package. **It differs by device: ARM64 for the RB5009, ARM for the CRS305.** The current **long-term** version is 7.24.8. The RB5009 already runs 7.25.3 from the **stable** channel, so keep it on that or newer.
 2. Power on the MikroTik and open WinBox. In **Neighbors**, connect by MAC address, so that later address changes do not cut you off. Log in as `admin`, with the password on the device's sticker, or no password if there is none.
 3. If a CRS305 started in SwOS instead, its web page has a **Boot RouterOS** button in the **System** tab.
-4. Drag the downloaded package into **Files**, then restart to install it:
+4. List the installed packages:
+
+   ```
+   /system/package/print
+   ```
+
+   **If it shows any besides `routeros`, download each of those too,** in the same version and for the same device. They are in the **Extra packages** download. The RB5009 has `container`, so it needs both of these:
+
+   ```
+   routeros-<version>-arm64.npk
+   container-<version>-arm64.npk
+   ```
+
+5. Drag all the packages into the top level of **Files**, not into a folder, then restart to install them:
 
    ```
    /system/reboot
    ```
 
-5. Update the boot firmware to match, then restart again:
+6. Run `/system/package/print` again. Every package must show the new version. **If the old version is still there,** a package was missing or did not match. The log gives the reason:
+
+   ```
+   /log/print where message~"install"
+   ```
+
+7. Update the boot firmware to match, then restart again. This does not install RouterOS, so do it only after the new version shows:
 
    ```
    /system/routerboard/upgrade
    /system/reboot
    ```
 
-6. Remove the factory configuration. **This erases everything on the device:**
+8. Remove the factory configuration. **This erases everything on the device:**
 
    ```
    /system/reset-configuration no-defaults=yes skip-backup=yes
    ```
 
-7. Connect again by MAC address in WinBox.
+9. Connect again by MAC address in WinBox.
 
 **Check:** `/system/routerboard/print` shows the same version for `current-firmware` and `upgrade-firmware`, and `/interface/bridge/print` is empty.
 
@@ -555,9 +583,10 @@ A virtual router with 384 MB of memory allowed 198,656 connections. The RB5009 h
 Both providers go down for a few minutes, whichever firewall is active. CARP does not help here.
 
 1. Make a fresh backup, as in Step 9.
-2. In **System → Packages**, choose **Check For Updates**, with the **long-term** channel, then install.
-3. After the restart, run `/system/routerboard/upgrade` and restart once more.
-4. Repeat the provider and security checks in Step 8.
+2. In **System → Packages**, choose **Check For Updates**, then install. Use the **stable** channel on the RB5009, because it already runs a newer version than long-term offers. Use **long-term** on the CRS305. To install by hand instead, follow items 4 to 6 of [Step 2](#step-2-prepare-the-mikrotik), **including every extra package**.
+3. After the restart, check that `/system/package/print` shows the new version.
+4. Run `/system/routerboard/upgrade` and restart once more.
+5. Repeat the provider and security checks in Step 8.
 
 ## If the MikroTik fails
 
@@ -580,6 +609,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 | Symptom | Try |
 | --- | --- |
 | Xfinity gives no address | Restart the modem. It may still remember another device |
+| A RouterOS update does not install | An extra package, such as `container`, was not uploaded in the same version. See items 4 to 6 of [Step 2](#step-2-prepare-the-mikrotik) |
 | Starlink gives no address | If **Rx** on its port stays at 0, set the speed as in [Copper modules](#copper-modules). Otherwise, plug a laptop into the Starlink router. If the laptop gets an address starting `100.`, restart that router before reconnecting the MikroTik |
 | Starlink gives a `192.168.` address | Check bypass mode, then restart the Starlink router |
 | A provider is bound, but its link has no internet | `/ip/route/print where dst-address=0.0.0.0/0` should show one default route in `to-xfinity` and one in `to-starlink`. If one is missing, use **Release** in **IP → DHCP Client** |
@@ -601,6 +631,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 - Starlink: [Standard 4 setup guide](https://starlink.com/public-files/installation_guide_standard4_kit.pdf). From third parties, because Starlink's support articles could not be read: [bypass mode on both routers](https://speedify.com/blog/satellite-internet/starlink-bypass-mode/), [bypass mode on the Router 3](https://www.satelliteinternet.com/resources/starlink-router-bypass-mode/), [reaching the dish in bypass mode](https://zuralink.ng/starlink-bypass-mode-own-router/), [the same from a forum](https://community.home-assistant.io/t/starlink-in-bypass-mode-with-udm-pro/535929) and [Starlink with OPNsense](https://kb.protectli.com/?p=95807)
 - RB5009: [product page and speed tests](https://mikrotik.com/product/rb5009ug_s_in), [manual](https://manual.mikrotik.com/hardware/rb5009ug-plus-s-plus-in), [module compatibility](https://manual.mikrotik.com/docs/wired-connections/mikrotik-wired-interface-compatibility) and [a similar copper module in one](https://forum.mikrotik.com/t/rb5009-and-10gtek-asf-10g2-t-link-failures/268533)
 - CRS305: [product page and speed tests](https://mikrotik.com/product/crs305_1g_4s_in), [manual](https://manual.mikrotik.com/hardware/crs305-1g-4s-plus-in), [forum estimate as a router](https://forum.mikrotik.com/t/is-crs305-1g-4s-in-fast-enough-for-1000mbit-home-router/163705) and [copper modules at lower speeds](https://forum.mikrotik.com/t/crs305-1g-4s-in-w-at-t-5gbps-horrible-upload-speed/157377)
+- FS modules: [SFP-10G-T](https://img-en.fs.com/file/datasheet/10g-t-sfp-plus.pdf), [current 30 m version](https://resource.fs.com/mall/resource/cn_sfp-10g-t-30-data-sheet-20251128144358.pdf) and [multi-speed SFP-10GM-T](https://resource.fs.com/mall/doc/20230703171048mayfbu.pdf)
 - WT-SFP+-T: [Wintop listing for this model](https://www.wintopshop.com/shop/a/114.html) and [WTTOGTEC listing](https://home.woot.com/offers/wttogtec-transceiver), which does not name the model number
-- RouterOS: [DHCP client](https://manual.mikrotik.com/docs/network-management/dhcp/client), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router), [S+RJ10 heat guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance) and [version 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
+- RouterOS: [upgrading](https://manual.mikrotik.com/docs/getting-started/installation-and-upgrade/upgrade/), [DHCP client](https://manual.mikrotik.com/docs/network-management/dhcp/client), [securing the device](https://manual.mikrotik.com/docs/getting-started/securing-your-router), [S+RJ10 heat guidance](https://manual.mikrotik.com/docs/hardware/s-plus-rj10-general-guidance) and [version 7.24.8](https://forum.mikrotik.com/t/7-24-8-long-term-is-released/274979)
 - The address plan, firewall rule set, one routing table per provider, CARP advice and recovery steps are general practice, not taken from vendor documentation
