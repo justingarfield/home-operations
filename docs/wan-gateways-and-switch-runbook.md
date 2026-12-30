@@ -6,19 +6,19 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 **This repository is public.** Keep management addresses, public addresses, serial numbers, passwords and router exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
-**Status:** this is a plan, checked against vendor documentation where noted. On the RB5009, Steps 1 to 5 were completed on December 30, 2026. On the CRS305, only the Starlink module's speed has been confirmed. Steps 6 to 9 are not confirmed on either. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
+**Status:** the RB5009 is installed and cabled, and Steps 1 to 5 were completed on it on December 30, 2026. Steps 6 to 9 are not confirmed yet, and neither is the link speed of its SFP+ module. The rest is checked against vendor documentation where noted. On the CRS305, only the Starlink module's speed was confirmed. The router configuration in Steps 3 to 5 was run on virtual routers with RouterOS 7.24.8 and 7.25.3, with simulated providers. Both providers worked at the same time, an outage on one did not affect the other, and the firewall rules and a published port worked. That test says nothing about speed, modules, CARP or the real providers.
 
-**Device:** a MikroTik RB5009UG+S+IN, ordered on December 26, 2026. The CRS305-1G-4S+IN already owned becomes the spare. The configuration is the same for both. Only the port names in Step 3 differ.
+**Device:** a MikroTik RB5009UG+S+IN. The CRS305-1G-4S+IN used before it is now offline and kept as the spare. The configuration is the same for both. Only the port names in Step 3 and the [Starlink port's speed](#copper-modules) differ.
 
 ## Progress
 
 | Step | Status |
 | --- | --- |
-| 1. Plan the devices and cabling | RB5009 ordered |
-| 2. Prepare the MikroTik | |
-| 3. Secure it | |
-| 4. Connect the firewall side | |
-| 5. Firewall and internet connections | |
+| 1. Plan the devices and cabling | Done. RB5009 installed and cabled |
+| 2. Prepare the MikroTik | Done on the RB5009 |
+| 3. Secure it | Done on the RB5009 |
+| 4. Connect the firewall side | Done on the RB5009 |
+| 5. Firewall and internet connections | Done on the RB5009 |
 | 6. Xfinity modem | |
 | 7. Starlink bypass mode | |
 | 8. Connect and test | |
@@ -33,14 +33,14 @@ This runbook connects two internet services to both OPNsense firewalls through a
 
 Two things shape this design:
 
-- **Both providers are in use at once.** OPNsense decides which traffic uses which provider, because it is the only device that sees the internal addresses.
+- **Both providers are in use at once.** OPNsense decides which traffic uses which provider, because that is where the rules for each internal network are.
 - **Both firewalls run at the same time during changes,** and hand over to each other with CARP. CARP needs a fixed address that both firewalls can share, but each provider gives out only one changing address.
 
 So the MikroTik holds both provider addresses and gives the firewalls a separate link for each provider. The two links share each firewall's one cable as VLANs:
 
 ```
 S34 modem -------- wan-xfinity  --+             +-- fw-primary   -- primary igc0
-                                  +-- MikroTik--+
+                                  +-- RB5009 ---+
 Starlink router -- wan-starlink --+             +-- fw-secondary -- secondary igc0
                                         |
 Management VLAN ------- mgmt -----------+
@@ -88,7 +88,7 @@ The internal network runs on a MikroTik CRS326-24S+2Q+RM, which carries each fir
 
 | | RB5009UG+S+IN | CRS305-1G-4S+IN |
 | --- | --- | --- |
-| Role | **Main router** | Spare |
+| Role | **Main router, installed** | Spare, offline |
 | Built as | A router | A switch that can route slowly |
 | MikroTik's routing test, 25 filter rules, large packets | 9,366 Mbps | 787 Mbps |
 | Same test, medium (512-byte) packets | 3,096 Mbps | 270 Mbps |
@@ -99,6 +99,8 @@ The spare keeps the house online if the RB5009 fails, but not at full speed.
 These tests do not include address translation, so real speeds will be lower on both.
 
 ### Port layout
+
+The RB5009 has been cabled this way since December 30, 2026.
 
 | Name used below | Connects to | RB5009 port | Spare CRS305 port |
 | --- | --- | --- | --- |
@@ -129,7 +131,7 @@ The four **WTTOGTEC WT-SFP+-T** modules already owned are listed for 1, 2.5, 5 a
 
   - **For the full speed,** use a module listed for 2.5 Gbps: MikroTik's S+RJ10, which MikroTik lists as compatible with the RB5009, or FS's multi-speed SFP-10GM-T.
 - **The speed that the MikroTik shows may not be the cable's.** Check the real speed at the other end.
-- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **The CRS305 uses all four, so point a small fan at it whenever it is running.**
+- **Heat:** these modules are rated for 0 to 70 °C and run hot. MikroTik's advice for its own similar module is one in each block of four ports, and extra cooling in a device with no fan. One in the RB5009 fits that advice. **If the CRS305 is put into use, it runs all four, so point a small fan at it.**
 
 To see each module's model, temperature and link:
 
@@ -137,7 +139,7 @@ To see each module's model, temperature and link:
 /interface/ethernet/monitor [find where default-name~"sfp"] once
 ```
 
-**On the CRS305, set the Starlink port like this:**
+**If you use the CRS305, set its Starlink port like this.** The RB5009 does not need it, because its Starlink port is built in:
 
 ```
 /interface/ethernet/set wan-starlink auto-negotiation=no speed=1G-baseX
@@ -592,7 +594,7 @@ Both providers go down for a few minutes, whichever firewall is active. CARP doe
 
 **It is a single point of failure for both providers.** CARP only protects against losing a firewall.
 
-- **With the spare CRS305:** run Steps 2 to 5 on it in advance, using its port names in Step 3, and keep it on the shelf. Repeat any later change on it. To swap, unplug the RB5009, move the cables over, then restart the modem and the Starlink router. **Never have both connected,** because they use the same addresses.
+- **With the spare CRS305:** it is offline, so run Steps 2 to 5 on it in advance, using its port names in Step 3 and the Starlink port speed in [Copper modules](#copper-modules). **Do this with only a laptop connected.** Repeat any later change on it. To swap, unplug the RB5009, move the cables over, then restart the modem and the Starlink router. **Never have both connected,** because they use the same addresses.
 - **Without it:** connect the modem straight to the primary. This is from OPNsense's documentation and source, and has not been tested:
   1. Turn the secondary off, and keep it off. Do not synchronize the firewalls until you are back to normal.
   2. Download a configuration backup from the primary.
