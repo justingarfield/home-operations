@@ -65,6 +65,8 @@ All four cables are Cat 8 Ethernet.
 
    **Use stable here, not long-term as on the switches.** Version 7.25 fixed a fault where this model's 5 GHz network failed to start after a settings change, and 7.25.2 fixed a connection fault that 7.25 brought in. MikroTik's notes for long-term 7.24.8 and earlier 7.24 versions do not list the first fix.
 
+   **This choice is not certain.** Several owners report that Wi-Fi on this model stops after a while on 7.25 to 7.25.2, and one reports 7.24.7 as solid. No reports were found for 7.25.3 as of December 31, 2026. If it happens, long-term 7.24.8 is the version to try.
+
 ## Step 2: Prepare the access point
 
 **Do not connect it to the FS switch yet.** Its factory settings run a router and a DHCP server, and join three of its ports together.
@@ -190,7 +192,15 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
    /interface/wifi/set wifi2 name=wifi-5g
    ```
 
-3. Set the channels:
+3. Detach both radios from `mld1`. The factory settings attach them, and **no network starts while they are attached to it and it is disabled:**
+
+   ```
+   /interface/wifi/unset wifi-2g,wifi-5g mld-interface
+   ```
+
+   `mld1` is for multi-link, which lets one Wi-Fi 7 device use both bands at once. Wi-Fi 7 works without it. It covers only one network name, and owners report dropped connections and lower speeds with it.
+
+4. Set the channels:
 
    ```
    /interface/wifi/channel
@@ -282,7 +292,7 @@ Then turn the radios on:
 /interface/wifi/enable wifi-2g,wifi-5g
 ```
 
-**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. It is for Wi-Fi 7's multi-link feature, which this setup does not use. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
+**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
 
 ## Step 6: Set the FS switch ports
 
@@ -398,13 +408,14 @@ All Wi-Fi goes down for a few minutes.
 | One device cannot join, others can | It probably has no WPA3. See [Allowing WPA2 on one network](#allowing-wpa2-on-one-network) |
 | An older device does not see a network or cannot stay on it | Wi-Fi 7 mode can confuse it. Set `band=2ghz-ax` on `ch-2g` for its band, and `5ghz-ax` on `ch-5g` |
 | The 5 GHz networks do not start | Check for version 7.25.3 or later, and that the country is right. `/interface/wifi/monitor wifi-5g once` shows the state |
-| Wi-Fi freezes while wired links stay up | Another owner reports this on 7.24.5, with no confirmed fix. Check for a newer version, and save `/log/print` before restarting |
+| `mld-interface not enabled` in `/interface/wifi/print` | The radios are still attached to `mld1`. Do item 3 under [Radios](#radios) |
+| Wi-Fi freezes while wired links stay up | Owners report this on 7.25 to 7.25.2, and one on 7.24.5. Save `/log/print` before restarting. If it keeps happening on 7.25, try long-term 7.24.8 |
 
 ## Sources
 
 - hAP be lite: [product page](https://mikrotik.com/product/hap_be_lite), [manual](https://manual.mikrotik.com/hardware/hap-be-lite/), and from third parties, [port names](https://netboxlabs.com/ndx/mikrotik/mikrotik-hap-be-lite/) and a [review covering power](https://networkdevicesinc.com/community/blog/mikrotik-hap-be-lite-review)
 - RouterOS: [Wi-Fi](https://manual.mikrotik.com/docs/wireless/wifi/), [Wi-Fi command reference](https://manual.mikrotik.com/docs/cli-reference/interface/wifi/), [bridging and switching](https://manual.mikrotik.com/docs/bridging-and-switching/), [7.25 changes](https://download.mikrotik.com/routeros/7.25/CHANGELOG), [7.25.2 changes](https://download.mikrotik.com/routeros/7.25.2/CHANGELOG) and the [7.26 test version](https://forum.mikrotik.com/t/7-26rc-testing-is-released/274918), with owners' speed reports
-- Owner report: [Wi-Fi freezes on 7.24.5](https://forum.mikrotik.com/t/hap-be-lite-wifi-is-breaking/274312)
+- Owner reports: [Wi-Fi stops on 7.25](https://forum.mikrotik.com/t/wifi-stops-working-on-hap-be-lite-after-an-hour-and-a-half/274036), [Wi-Fi freezes on 7.24.5](https://forum.mikrotik.com/t/hap-be-lite-wifi-is-breaking/274312) and [multi-link disconnects](https://forum.mikrotik.com/t/mlo-causes-rapid-client-disconnects-with-non-wifi7-clients-happens-both-standalone-and-via-capsman-known-issue/272357)
 - FS S5500-48T8SP: [web configuration guide](https://img-en.fs.com/file/user_manual/s5500-48t8sp-web-configuration-guide.pdf) and [link aggregation guide](https://img-en.fs.com/file/user_manual/s5500-48t8sp-link-aggregation-configuration.pdf)
 - Devices: [Nintendo wireless security types](https://en-americas-support.nintendo.com/app/answers/detail/a_id/498/~/compatible-wireless-modes-and-wireless-security-types) and [Apple private Wi-Fi addresses](https://support.apple.com/en-nz/102509)
 - The bond, management layout and test list follow this repository's other runbooks. They are not taken from vendor documentation
