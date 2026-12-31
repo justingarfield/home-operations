@@ -27,13 +27,13 @@ This runbook configures the MikroTik hAP be lite as a plain Wi-Fi access point. 
 ```
 Wi-Fi devices --- 2.4 and 5 GHz --- hAP be lite --- bond-fs, 3 x 1 Gbps --- FS switch, ports 46 to 48
                                         |           8 VLANs, tagged
-                                      ether1 ---------- untagged ---------- FS switch, port 37
+                                       mgmt ----------- untagged ---------- FS switch, port 37
                                                                             (management VLAN)
 ```
 
 | Port on the access point | FS S5500-48T8SP port | VLANs |
 | --- | --- | --- |
-| `ether1` (2.5 Gbps, links at 1 Gbps here) | 37 | 67 (management), untagged |
+| `ether1`, renamed `mgmt` (2.5 Gbps, links at 1 Gbps here) | 37 | 67 (management), untagged |
 | `ether2`, in `bond-fs` | 46 | 2, 5, 6, 7, 9, 10, 11, 14, all tagged |
 | `ether3`, in `bond-fs` | 47 | Same |
 | `ether4`, in `bond-fs` | 48 | Same |
@@ -41,7 +41,7 @@ Wi-Fi devices --- 2.4 and 5 GHz --- hAP be lite --- bond-fs, 3 x 1 Gbps --- FS s
 All four cables are Cat 8 Ethernet.
 
 - **It does not route.** The firewalls stay the gateway, DHCP server and filter for every Wi-Fi network, as before.
-- **Wi-Fi devices cannot reach its management address directly.** `ether1` is outside the bridge, VLAN 67 is not on the bond, and the access point has no address on any Wi-Fi network.
+- **Wi-Fi devices cannot reach its management address directly.** `mgmt` is outside the bridge, VLAN 67 is not on the bond, and the access point has no address on any Wi-Fi network.
 - **`ether1` is for management because the bond needs three matching ports.** The FS ports are 1 Gbps, so its 2.5 Gbps would not be used in the bond either.
 - **One Wi-Fi device tops out at 1 Gbps.** A bond keeps each connection on one cable. Three cables add room for several busy devices, and keep Wi-Fi up if one fails.
 - **The processor handles the bond.** MikroTik does not list this model's switch chip, and the related EN7523 has no hardware offloading for bonds. Wi-Fi traffic goes through the processor anyway, so check the speed in Step 7.
@@ -64,6 +64,8 @@ All four cables are Cat 8 Ethernet.
 5. Download these while the internet works, from [MikroTik](https://mikrotik.com/download): WinBox, and version **7.25.3 or later on the stable channel** for **ARM**, not ARM64. You need two files, the main `routeros` package and `wifi-mediatek` from the extra packages.
 
    **Use stable here, not long-term as on the switches.** Version 7.25 fixed a fault where this model's 5 GHz network failed to start after a settings change, and 7.25.2 fixed a connection fault that 7.25 brought in. MikroTik's notes for long-term 7.24.8 and earlier 7.24 versions do not list the first fix.
+
+   **This choice is not certain.** Several owners report that Wi-Fi on this model stops after a while on 7.25 to 7.25.2, and one reports 7.24.7 as solid. No reports were found for 7.25.3 as of December 31, 2026. If it happens, long-term 7.24.8 is the version to try.
 
 ## Step 2: Prepare the access point
 
@@ -96,19 +98,19 @@ All four cables are Cat 8 Ethernet.
 
 ## Step 3: Secure it
 
-1. Label the management port and give it a group:
+1. Name the management port `mgmt`, as on the other MikroTik devices, and give it a group:
 
    ```
-   /interface/ethernet/set ether1 comment="Management, FS switch port 37"
+   /interface/ethernet/set [find default-name=ether1] name=mgmt comment="Management, FS switch port 37"
    /interface/list/add name=MGMT
-   /interface/list/member/add list=MGMT interface=ether1
+   /interface/list/member/add list=MGMT interface=mgmt
    ```
 
 2. Name it, and set its address and gateway in the management network. **Use the address that the AP3000C had:**
 
    ```
    /system/identity/set name=<access-point-name>
-   /ip/address/add interface=ether1 address=<management-address>/<prefix>
+   /ip/address/add interface=mgmt address=<management-address>/<prefix>
    /ip/route/add dst-address=0.0.0.0/0 gateway=<management-gateway>
    /ip/dns/set allow-remote-requests=no servers=<dns-server>
    ```
@@ -122,7 +124,7 @@ All four cables are Cat 8 Ethernet.
    /ipv6/settings/set disable-ipv6=yes
    ```
 
-4. Allow discovery and MAC access on `ether1` only. MAC access there is your way back in if the address is wrong:
+4. Allow discovery and MAC access on `mgmt` only. MAC access there is your way back in if the address is wrong:
 
    ```
    /ip/neighbor/discovery-settings/set discover-interface-list=MGMT
@@ -167,7 +169,7 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
 
 - **Add the bond to the bridge, never `ether2` to `ether4`.**
 - Priority `0xF000` is the lowest there is, so this access point never becomes the spanning tree root.
-- `ether1` stays out of the bridge, so turning VLAN filtering on here cannot lock you out.
+- `mgmt` stays out of the bridge, so turning VLAN filtering on here cannot lock you out.
 
 **Check:** `/interface/bridge/port/print` lists only `bond-fs`.
 
@@ -175,22 +177,30 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
 
 ### Radios
 
-1. See which radio is which. Look at `bands`, and at `max-interfaces` if it is shown:
+1. See which radio is which. Look at `interface`, `bands` and `max-interfaces`:
 
    ```
    /interface/wifi/radio/print detail
    ```
 
-   Each radio must allow at least eight interfaces, one for each network. If one does not, stop here and decide which networks that band can do without.
+   On this access point, `wifi1` is 2.4 GHz and `wifi2` is 5 GHz. Each allows 16 interfaces, and this setup uses eight.
 
-2. Name them by band. **Swap `wifi1` and `wifi2` if the last command shows them the other way round:**
+2. Name them by band. **The next steps fail with `no such item` if these names are missing.** Swap them if the last command shows the bands the other way round:
 
    ```
-   /interface/wifi/set wifi1 name=wifi-5g
-   /interface/wifi/set wifi2 name=wifi-2g
+   /interface/wifi/set wifi1 name=wifi-2g
+   /interface/wifi/set wifi2 name=wifi-5g
    ```
 
-3. Set the channels:
+3. Detach both radios from `mld1`. The factory settings attach them, and **no network starts while they are attached to it and it is disabled:**
+
+   ```
+   /interface/wifi/unset wifi-2g,wifi-5g mld-interface
+   ```
+
+   `mld1` is for multi-link, which lets one Wi-Fi 7 device use both bands at once. Wi-Fi 7 works without it. It covers only one network name, and owners report dropped connections and lower speeds with it.
+
+4. Set the channels:
 
    ```
    /interface/wifi/channel
@@ -282,16 +292,16 @@ Then turn the radios on:
 /interface/wifi/enable wifi-2g,wifi-5g
 ```
 
-**Check:** `/interface/wifi/print` shows 16 interfaces, and none has the `I` (inactive) flag after a minute or so. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
+**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `mgmt`.
 
 ## Step 6: Set the FS switch ports
 
-Use the switch's web page. The menu names come from FS's guide for this model, and may differ in your firmware. **Do this before connecting the cables:** three cables without a bond form a loop.
+Use the switch's web page. The menu paths are from this switch. FS's guide uses different names for some of them. **Do this before connecting the cables:** three cables without a bond form a loop.
 
-1. **Port 37:** in **Layer-2 Config → VLAN Config**, make it an access port in VLAN 67.
+1. **Port 37:** in **L2 Config → VLAN Config**, make it an access port in VLAN 67.
 2. **Ports 46, 47 and 48:** check that no other group or device uses 46 and 47, and clear any old settings on them.
-3. In **Advanced Config → Link Aggregation Config**, choose **New**. Pick a group number that is not in use, add ports 46, 47 and 48, and set the mode to **LACP Active**.
-4. In **Layer-2 Config → VLAN Config**, make the new group a trunk that carries only 2, 5, 6, 7, 9, 10, 11 and 14, all tagged. FS requires the three ports to have the same VLAN settings as the group. **Use a default VLAN that is not one of the eight,** because the switch sends the default VLAN untagged, and the access point drops untagged traffic.
+3. In **L2 Config → Port Channel**, choose **New**. Pick a group number that is not in use, add ports 46, 47 and 48, and set the mode to **LACP Active**.
+4. In **L2 Config → VLAN Config**, make the new group a trunk that carries only 2, 5, 6, 7, 9, 10, 11 and 14, all tagged. FS requires the three ports to have the same VLAN settings as the group. **Use a default VLAN that is not one of the eight,** because the switch sends the default VLAN untagged, and the access point drops untagged traffic.
 5. In **Port Config → POE Mgr**, turn PoE off on ports 37, 46, 47 and 48. The access point does not use it.
 6. Choose **Save All**. Settings that are only applied are lost when the switch restarts.
 
@@ -299,7 +309,7 @@ Use the switch's web page. The menu names come from FS's guide for this model, a
 
 ## Step 7: Connect and test
 
-Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to `ether4`.
+Connect port 37 to `ether1` (`mgmt`) first, then 46 to `ether2`, 47 to `ether3` and 48 to `ether4`.
 
 **Management**
 
@@ -318,7 +328,7 @@ Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to
 - [ ] All four ports show `status: link-ok` and `rate: 1Gbps`:
 
   ```
-  /interface/ethernet/monitor ether1,ether2,ether3,ether4 once
+  /interface/ethernet/monitor mgmt,ether2,ether3,ether4 once
   ```
 
 - [ ] With a ping running from a Wi-Fi device to its gateway, unplug one bond cable. The ping carries on, or recovers within a few seconds. Plug it back in and check that all three ports are active again.
@@ -388,8 +398,9 @@ All Wi-Fi goes down for a few minutes.
 
 | Symptom | Try |
 | --- | --- |
-| Locked out | Connect a laptop to `ether1` and use WinBox by MAC address. As a last resort, hold the reset button while powering on until the green LED flashes, then restore the backup |
+| Locked out | Connect a laptop to `ether1` (`mgmt`) and use WinBox by MAC address. As a last resort, hold the reset button while powering on until the green LED flashes, then restore the backup |
 | `/interface/wifi/print` is empty | The `wifi-mediatek` package is missing, or its version differs from `routeros` |
+| `no such item`, or `input does not match any value of master-interface` | The radios are not named `wifi-2g` and `wifi-5g`. Do item 2 under [Radios](#radios), then paste the block again |
 | The bond has no active ports | Check that ports 46 to 48 are one LACP group on the FS switch, not three separate ports |
 | Only some bond ports are active | Check that port's cable, and that its VLAN settings on the FS switch match the group's |
 | Devices join but get no address | The VLAN is missing on the way: the bridge VLAN list, the FS group, the FS bond to the CRS326, or the CRS326's bonds to the firewalls |
@@ -397,13 +408,14 @@ All Wi-Fi goes down for a few minutes.
 | One device cannot join, others can | It probably has no WPA3. See [Allowing WPA2 on one network](#allowing-wpa2-on-one-network) |
 | An older device does not see a network or cannot stay on it | Wi-Fi 7 mode can confuse it. Set `band=2ghz-ax` on `ch-2g` for its band, and `5ghz-ax` on `ch-5g` |
 | The 5 GHz networks do not start | Check for version 7.25.3 or later, and that the country is right. `/interface/wifi/monitor wifi-5g once` shows the state |
-| Wi-Fi freezes while wired links stay up | Another owner reports this on 7.24.5, with no confirmed fix. Check for a newer version, and save `/log/print` before restarting |
+| `mld-interface not enabled` in `/interface/wifi/print` | The radios are still attached to `mld1`. Do item 3 under [Radios](#radios) |
+| Wi-Fi freezes while wired links stay up | Owners report this on 7.25 to 7.25.2, and one on 7.24.5. Save `/log/print` before restarting. If it keeps happening on 7.25, try long-term 7.24.8 |
 
 ## Sources
 
 - hAP be lite: [product page](https://mikrotik.com/product/hap_be_lite), [manual](https://manual.mikrotik.com/hardware/hap-be-lite/), and from third parties, [port names](https://netboxlabs.com/ndx/mikrotik/mikrotik-hap-be-lite/) and a [review covering power](https://networkdevicesinc.com/community/blog/mikrotik-hap-be-lite-review)
 - RouterOS: [Wi-Fi](https://manual.mikrotik.com/docs/wireless/wifi/), [Wi-Fi command reference](https://manual.mikrotik.com/docs/cli-reference/interface/wifi/), [bridging and switching](https://manual.mikrotik.com/docs/bridging-and-switching/), [7.25 changes](https://download.mikrotik.com/routeros/7.25/CHANGELOG), [7.25.2 changes](https://download.mikrotik.com/routeros/7.25.2/CHANGELOG) and the [7.26 test version](https://forum.mikrotik.com/t/7-26rc-testing-is-released/274918), with owners' speed reports
-- Owner report: [Wi-Fi freezes on 7.24.5](https://forum.mikrotik.com/t/hap-be-lite-wifi-is-breaking/274312)
+- Owner reports: [Wi-Fi stops on 7.25](https://forum.mikrotik.com/t/wifi-stops-working-on-hap-be-lite-after-an-hour-and-a-half/274036), [Wi-Fi freezes on 7.24.5](https://forum.mikrotik.com/t/hap-be-lite-wifi-is-breaking/274312) and [multi-link disconnects](https://forum.mikrotik.com/t/mlo-causes-rapid-client-disconnects-with-non-wifi7-clients-happens-both-standalone-and-via-capsman-known-issue/272357)
 - FS S5500-48T8SP: [web configuration guide](https://img-en.fs.com/file/user_manual/s5500-48t8sp-web-configuration-guide.pdf) and [link aggregation guide](https://img-en.fs.com/file/user_manual/s5500-48t8sp-link-aggregation-configuration.pdf)
 - Devices: [Nintendo wireless security types](https://en-americas-support.nintendo.com/app/answers/detail/a_id/498/~/compatible-wireless-modes-and-wireless-security-types) and [Apple private Wi-Fi addresses](https://support.apple.com/en-nz/102509)
 - The bond, management layout and test list follow this repository's other runbooks. They are not taken from vendor documentation
