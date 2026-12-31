@@ -175,19 +175,19 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
 
 ### Radios
 
-1. See which radio is which. Look at `bands`, and at `max-interfaces` if it is shown:
+1. See which radio is which. Look at `interface`, `bands` and `max-interfaces`:
 
    ```
    /interface/wifi/radio/print detail
    ```
 
-   Each radio must allow at least eight interfaces, one for each network. If one does not, stop here and decide which networks that band can do without.
+   On this access point, `wifi1` is 2.4 GHz and `wifi2` is 5 GHz. Each allows 16 interfaces, and this setup uses eight.
 
-2. Name them by band. **Swap `wifi1` and `wifi2` if the last command shows them the other way round:**
+2. Name them by band. **The next steps fail with `no such item` if these names are missing.** Swap them if the last command shows the bands the other way round:
 
    ```
-   /interface/wifi/set wifi1 name=wifi-5g
-   /interface/wifi/set wifi2 name=wifi-2g
+   /interface/wifi/set wifi1 name=wifi-2g
+   /interface/wifi/set wifi2 name=wifi-5g
    ```
 
 3. Set the channels:
@@ -282,7 +282,7 @@ Then turn the radios on:
 /interface/wifi/enable wifi-2g,wifi-5g
 ```
 
-**Check:** `/interface/wifi/print` shows 16 interfaces, and none has the `I` (inactive) flag after a minute or so. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
+**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. It is for Wi-Fi 7's multi-link feature, which this setup does not use. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
 
 ## Step 6: Set the FS switch ports
 
@@ -390,6 +390,7 @@ All Wi-Fi goes down for a few minutes.
 | --- | --- |
 | Locked out | Connect a laptop to `ether1` and use WinBox by MAC address. As a last resort, hold the reset button while powering on until the green LED flashes, then restore the backup |
 | `/interface/wifi/print` is empty | The `wifi-mediatek` package is missing, or its version differs from `routeros` |
+| `no such item`, or `input does not match any value of master-interface` | The radios are not named `wifi-2g` and `wifi-5g`. Do item 2 under [Radios](#radios), then paste the block again |
 | The bond has no active ports | Check that ports 46 to 48 are one LACP group on the FS switch, not three separate ports |
 | Only some bond ports are active | Check that port's cable, and that its VLAN settings on the FS switch match the group's |
 | Devices join but get no address | The VLAN is missing on the way: the bridge VLAN list, the FS group, the FS bond to the CRS326, or the CRS326's bonds to the firewalls |
