@@ -2,7 +2,7 @@
 
 _Last updated: December 31, 2026_
 
-This runbook configures the MikroTik hAP be lite as a plain Wi-Fi access point. It replaces the FS AP3000C, and carries the same eight Wi-Fi networks on the same VLANs, with new names and WPA3.
+This runbook configures the MikroTik hAP be lite as a plain Wi-Fi access point. It replaces the FS AP3000C, and carries the same eight Wi-Fi networks on the same VLANs, with new names and WPA3. The gaming network also accepts WPA2, for a Nintendo Switch.
 
 **This repository is public.** Keep management addresses, Wi-Fi names, passwords, serial numbers and exports out of this file. Text in `<angle brackets>` stands for a value to record privately.
 
@@ -58,7 +58,7 @@ All four cables are Cat 8 Ethernet.
    | **Nintendo Switch, OLED and Lite** | **No. Nintendo lists WPA2 at most** |
    | Printers, scanners, speakers and similar devices | Often not. Check each model |
 
-   For a network with such a device, use [Allowing WPA2 on one network](#allowing-wpa2-on-one-network).
+   **VLAN 7, the gaming network, accepts both WPA2 and WPA3** because of the Nintendo Switch. The other seven are WPA3 only. If another device cannot join, use [Allowing WPA2 on one network](#allowing-wpa2-on-one-network).
 3. **Choose a new password for each network.** Every device has to join again because the names change, so there is no reason to reuse the old ones.
 4. **Disconnect the AP3000C,** including its power. The new access point takes over its management address and port 48.
 5. Download these while the internet works, from [MikroTik](https://mikrotik.com/download): WinBox, and version **7.25.3 or later on the stable channel** for **ARM**, not ARM64. You need two files, the main `routeros` package and `wifi-mediatek` from the extra packages.
@@ -216,7 +216,7 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
    add name=vlan2 mode=ap country="United States" security=wpa3 datapath.client-isolation=yes ssid="<ssid-vlan-2>" security.passphrase="<password-vlan-2>"
    add name=vlan5 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-5>" security.passphrase="<password-vlan-5>"
    add name=vlan6 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-6>" security.passphrase="<password-vlan-6>"
-   add name=vlan7 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-7>" security.passphrase="<password-vlan-7>"
+   add name=vlan7 mode=ap country="United States" security=wpa3 security.authentication-types=wpa2-psk,wpa3-psk security.management-protection=allowed ssid="<ssid-vlan-7>" security.passphrase="<password-vlan-7>"
    add name=vlan9 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-9>" security.passphrase="<password-vlan-9>"
    add name=vlan10 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-10>" security.passphrase="<password-vlan-10>"
    add name=vlan11 mode=ap country="United States" security=wpa3 ssid="<ssid-vlan-11>" security.passphrase="<password-vlan-11>"
@@ -326,7 +326,7 @@ Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to
 **Wi-Fi**
 
 - [ ] A phone or laptop joins **each** of the eight networks, and gets an address from the subnet that matches its VLAN.
-- [ ] The device shows as `wpa3-psk` here:
+- [ ] The device shows as `wpa3-psk` here. On VLAN 7, the Nintendo Switch shows as `wpa2-psk`:
 
   ```
   /interface/wifi/registration-table/print detail
@@ -344,14 +344,14 @@ Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to
 
 ## Allowing WPA2 on one network
 
-WPA3 only is the default here. If one device cannot use it, allow both on **that network only**. For VLAN 7:
+VLAN 7 is already set up this way in Step 5. If a device on another network cannot use WPA3, allow both on **that network only**. For VLAN 9:
 
 ```
-/interface/wifi/configuration/set vlan7 security.authentication-types=wpa2-psk,wpa3-psk security.management-protection=allowed
+/interface/wifi/configuration/set vlan9 security.authentication-types=wpa2-psk,wpa3-psk security.management-protection=allowed
 ```
 
 - Newer devices still use WPA3, but the password is then open to the guessing attacks that WPA3 prevents. Use a long random one, not shared with another network.
-- To go back to WPA3 only:
+- To go back to WPA3 only, for example on VLAN 7 once nothing there needs WPA2:
 
   ```
   /interface/wifi/configuration/unset vlan7 security.authentication-types
