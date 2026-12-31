@@ -296,12 +296,12 @@ Then turn the radios on:
 
 ## Step 6: Set the FS switch ports
 
-Use the switch's web page. The menu names come from FS's guide for this model, and may differ in your firmware. **Do this before connecting the cables:** three cables without a bond form a loop.
+Use the switch's web page. The menu paths are from this switch. FS's guide uses different names for some of them. **Do this before connecting the cables:** three cables without a bond form a loop.
 
-1. **Port 37:** in **Layer-2 Config → VLAN Config**, make it an access port in VLAN 67.
+1. **Port 37:** in **L2 Config → VLAN Config**, make it an access port in VLAN 67.
 2. **Ports 46, 47 and 48:** check that no other group or device uses 46 and 47, and clear any old settings on them.
-3. In **Advanced Config → Link Aggregation Config**, choose **New**. Pick a group number that is not in use, add ports 46, 47 and 48, and set the mode to **LACP Active**.
-4. In **Layer-2 Config → VLAN Config**, make the new group a trunk that carries only 2, 5, 6, 7, 9, 10, 11 and 14, all tagged. FS requires the three ports to have the same VLAN settings as the group. **Use a default VLAN that is not one of the eight,** because the switch sends the default VLAN untagged, and the access point drops untagged traffic.
+3. In **L2 Config → Port Channel**, choose **New**. Pick a group number that is not in use, add ports 46, 47 and 48, and set the mode to **LACP Active**.
+4. In **L2 Config → VLAN Config**, make the new group a trunk that carries only 2, 5, 6, 7, 9, 10, 11 and 14, all tagged. FS requires the three ports to have the same VLAN settings as the group. **Use a default VLAN that is not one of the eight,** because the switch sends the default VLAN untagged, and the access point drops untagged traffic.
 5. In **Port Config → POE Mgr**, turn PoE off on ports 37, 46, 47 and 48. The access point does not use it.
 6. Choose **Save All**. Settings that are only applied are lost when the switch restarts.
 
