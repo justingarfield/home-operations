@@ -27,13 +27,13 @@ This runbook configures the MikroTik hAP be lite as a plain Wi-Fi access point. 
 ```
 Wi-Fi devices --- 2.4 and 5 GHz --- hAP be lite --- bond-fs, 3 x 1 Gbps --- FS switch, ports 46 to 48
                                         |           8 VLANs, tagged
-                                      ether1 ---------- untagged ---------- FS switch, port 37
+                                       mgmt ----------- untagged ---------- FS switch, port 37
                                                                             (management VLAN)
 ```
 
 | Port on the access point | FS S5500-48T8SP port | VLANs |
 | --- | --- | --- |
-| `ether1` (2.5 Gbps, links at 1 Gbps here) | 37 | 67 (management), untagged |
+| `ether1`, renamed `mgmt` (2.5 Gbps, links at 1 Gbps here) | 37 | 67 (management), untagged |
 | `ether2`, in `bond-fs` | 46 | 2, 5, 6, 7, 9, 10, 11, 14, all tagged |
 | `ether3`, in `bond-fs` | 47 | Same |
 | `ether4`, in `bond-fs` | 48 | Same |
@@ -41,7 +41,7 @@ Wi-Fi devices --- 2.4 and 5 GHz --- hAP be lite --- bond-fs, 3 x 1 Gbps --- FS s
 All four cables are Cat 8 Ethernet.
 
 - **It does not route.** The firewalls stay the gateway, DHCP server and filter for every Wi-Fi network, as before.
-- **Wi-Fi devices cannot reach its management address directly.** `ether1` is outside the bridge, VLAN 67 is not on the bond, and the access point has no address on any Wi-Fi network.
+- **Wi-Fi devices cannot reach its management address directly.** `mgmt` is outside the bridge, VLAN 67 is not on the bond, and the access point has no address on any Wi-Fi network.
 - **`ether1` is for management because the bond needs three matching ports.** The FS ports are 1 Gbps, so its 2.5 Gbps would not be used in the bond either.
 - **One Wi-Fi device tops out at 1 Gbps.** A bond keeps each connection on one cable. Three cables add room for several busy devices, and keep Wi-Fi up if one fails.
 - **The processor handles the bond.** MikroTik does not list this model's switch chip, and the related EN7523 has no hardware offloading for bonds. Wi-Fi traffic goes through the processor anyway, so check the speed in Step 7.
@@ -98,19 +98,19 @@ All four cables are Cat 8 Ethernet.
 
 ## Step 3: Secure it
 
-1. Label the management port and give it a group:
+1. Name the management port `mgmt`, as on the other MikroTik devices, and give it a group:
 
    ```
-   /interface/ethernet/set ether1 comment="Management, FS switch port 37"
+   /interface/ethernet/set [find default-name=ether1] name=mgmt comment="Management, FS switch port 37"
    /interface/list/add name=MGMT
-   /interface/list/member/add list=MGMT interface=ether1
+   /interface/list/member/add list=MGMT interface=mgmt
    ```
 
 2. Name it, and set its address and gateway in the management network. **Use the address that the AP3000C had:**
 
    ```
    /system/identity/set name=<access-point-name>
-   /ip/address/add interface=ether1 address=<management-address>/<prefix>
+   /ip/address/add interface=mgmt address=<management-address>/<prefix>
    /ip/route/add dst-address=0.0.0.0/0 gateway=<management-gateway>
    /ip/dns/set allow-remote-requests=no servers=<dns-server>
    ```
@@ -124,7 +124,7 @@ All four cables are Cat 8 Ethernet.
    /ipv6/settings/set disable-ipv6=yes
    ```
 
-4. Allow discovery and MAC access on `ether1` only. MAC access there is your way back in if the address is wrong:
+4. Allow discovery and MAC access on `mgmt` only. MAC access there is your way back in if the address is wrong:
 
    ```
    /ip/neighbor/discovery-settings/set discover-interface-list=MGMT
@@ -169,7 +169,7 @@ add bridge=bridge vlan-ids=2,5,6,7,9,10,11,14 tagged=bond-fs comment="Wi-Fi netw
 
 - **Add the bond to the bridge, never `ether2` to `ether4`.**
 - Priority `0xF000` is the lowest there is, so this access point never becomes the spanning tree root.
-- `ether1` stays out of the bridge, so turning VLAN filtering on here cannot lock you out.
+- `mgmt` stays out of the bridge, so turning VLAN filtering on here cannot lock you out.
 
 **Check:** `/interface/bridge/port/print` lists only `bond-fs`.
 
@@ -292,7 +292,7 @@ Then turn the radios on:
 /interface/wifi/enable wifi-2g,wifi-5g
 ```
 
-**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `ether1`.
+**Check:** `/interface/wifi/print` shows 16 interfaces besides `mld1`, and none of the 16 has the `X` (disabled) or `I` (inactive) flag after a minute or so. Leave `mld1` disabled. `/interface/bridge/port/print` lists `bond-fs` and the 16 Wi-Fi interfaces, but not `mgmt`.
 
 ## Step 6: Set the FS switch ports
 
@@ -309,7 +309,7 @@ Use the switch's web page. The menu paths are from this switch. FS's guide uses 
 
 ## Step 7: Connect and test
 
-Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to `ether4`.
+Connect port 37 to `ether1` (`mgmt`) first, then 46 to `ether2`, 47 to `ether3` and 48 to `ether4`.
 
 **Management**
 
@@ -328,7 +328,7 @@ Connect port 37 to `ether1` first, then 46 to `ether2`, 47 to `ether3` and 48 to
 - [ ] All four ports show `status: link-ok` and `rate: 1Gbps`:
 
   ```
-  /interface/ethernet/monitor ether1,ether2,ether3,ether4 once
+  /interface/ethernet/monitor mgmt,ether2,ether3,ether4 once
   ```
 
 - [ ] With a ping running from a Wi-Fi device to its gateway, unplug one bond cable. The ping carries on, or recovers within a few seconds. Plug it back in and check that all three ports are active again.
@@ -398,7 +398,7 @@ All Wi-Fi goes down for a few minutes.
 
 | Symptom | Try |
 | --- | --- |
-| Locked out | Connect a laptop to `ether1` and use WinBox by MAC address. As a last resort, hold the reset button while powering on until the green LED flashes, then restore the backup |
+| Locked out | Connect a laptop to `ether1` (`mgmt`) and use WinBox by MAC address. As a last resort, hold the reset button while powering on until the green LED flashes, then restore the backup |
 | `/interface/wifi/print` is empty | The `wifi-mediatek` package is missing, or its version differs from `routeros` |
 | `no such item`, or `input does not match any value of master-interface` | The radios are not named `wifi-2g` and `wifi-5g`. Do item 2 under [Radios](#radios), then paste the block again |
 | The bond has no active ports | Check that ports 46 to 48 are one LACP group on the FS switch, not three separate ports |
