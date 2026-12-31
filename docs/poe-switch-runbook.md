@@ -1,6 +1,6 @@
 # PoE switch runbook (MikroTik CRS320)
 
-_Last updated: December 28, 2026_
+_Last updated: December 31, 2026_
 
 This runbook configures the MikroTik CRS320-8P-8B-4S+RM, the switch that connects and powers the eight Raspberry Pi Kubernetes nodes. Its other end, on the CRS326, is in the [aggregation switch runbook](aggregation-switch-runbook.md). The two must agree about the bond in Step 5.
 
@@ -28,7 +28,7 @@ Raspberry Pi 1 to 8 --- ether1 to ether8 --+
                         untagged, PoE      |
                                         CRS320 --- bond-agg, 4 x 10 Gbps --- CRS326 --- firewalls
                                            |       VLAN 16, tagged
-Management VLAN ------- ether17 -----------+
+Management VLAN -------- mgmt -------------+
 (FS switch)             untagged
 ```
 
@@ -37,11 +37,11 @@ Management VLAN ------- ether17 -----------+
 | `ether1` to `ether8` | Raspberry Pi 1 to 8 | 16 (Kubernetes), untagged | On, 802.3af/at, up to 30 W each |
 | `ether9` to `ether16` | Nothing | None. Disabled | Off. These can supply up to 90 W each (802.3bt) |
 | `sfp-sfpplus1` to `sfp-sfpplus4`, bonded as `bond-agg` | CRS326 `sfp-sfpplus1` to `sfp-sfpplus4`, in the same order | 16, tagged | None |
-| `ether17`, labeled **MGMT/BOOT** | FS switch, access port in VLAN 67 | Management, untagged | None |
+| `ether17`, renamed `mgmt` and labeled **MGMT/BOOT** | FS switch, access port in VLAN 67 | Management, untagged | None |
 
 - **The switch does not route.** The firewalls are the gateway for the Kubernetes network, so firewall rules decide what the Pis can reach. Traffic between two Pis stays inside the switch.
 - **VLAN 16 is the only VLAN on the bond.** To add another, see [Using a spare port](#using-a-spare-port).
-- **Management does not depend on the bond.** `ether17` is outside the bridge and has its own cable to the FS switch, so a mistake in the bond or VLANs cannot lock you out.
+- **Management does not depend on the bond.** `mgmt` is outside the bridge and has its own cable to the FS switch, so a mistake in the bond or VLANs cannot lock you out.
 - **Any one connection tops out at 10 Gbps,** and each Pi at 1 Gbps. The bond is there for spare capacity and to survive a failed cable.
 
 ## Step 1: Check the cabling plan
@@ -91,19 +91,19 @@ If WinBox stops working, use the RJ45 serial console port: 115200 baud, 8 data b
 
 ## Step 3: Secure it
 
-1. Label the management port and give it a group:
+1. Name the management port `mgmt`, as on the other MikroTik devices, and give it a group:
 
    ```
-   /interface/ethernet/set ether17 comment="Management, FS switch"
+   /interface/ethernet/set [find default-name=ether17] name=mgmt comment="Management, FS switch"
    /interface/list/add name=MGMT
-   /interface/list/member/add list=MGMT interface=ether17
+   /interface/list/member/add list=MGMT interface=mgmt
    ```
 
 2. Name the switch, and set its address and gateway in the management network. The gateway is the address that the two firewalls share there:
 
    ```
    /system/identity/set name=<switch-name>
-   /ip/address/add interface=ether17 address=<management-address>/<prefix>
+   /ip/address/add interface=mgmt address=<management-address>/<prefix>
    /ip/route/add dst-address=0.0.0.0/0 gateway=<management-gateway>
    /ip/dns/set allow-remote-requests=no servers=<dns-server>
    ```
@@ -117,7 +117,7 @@ If WinBox stops working, use the RJ45 serial console port: 115200 baud, 8 data b
    /ipv6/settings/set disable-ipv6=yes
    ```
 
-4. Allow discovery and MAC access on `ether17` only. MAC access there is your way back in if the address is wrong:
+4. Allow discovery and MAC access on `mgmt` only. MAC access there is your way back in if the address is wrong:
 
    ```
    /ip/neighbor/discovery-settings/set discover-interface-list=MGMT
@@ -189,7 +189,7 @@ If WinBox stops working, use the RJ45 serial console port: 115200 baud, 8 data b
    /interface/ethernet/disable ether9,ether10,ether11,ether12,ether13,ether14,ether15,ether16
    ```
 
-**Check:** `/interface/bridge/port/print` lists eight ports with PVID 16, and not `ether17`. `/interface/ethernet/poe/print` shows `auto-on` for `ether1` to `ether8` and `off` for the rest.
+**Check:** `/interface/bridge/port/print` lists eight ports with PVID 16, and not `mgmt`. `/interface/ethernet/poe/print` shows `auto-on` for `ether1` to `ether8` and `off` for the rest.
 
 ## Step 5: Bond to the CRS326
 
@@ -233,7 +233,7 @@ The VLAN settings do nothing until this is on:
 
 **Finish the CRS326's side of the bond first.** Then connect the cables in this order:
 
-1. `ether17` to the FS switch.
+1. `ether17` (`mgmt`) to the FS switch.
 2. The four SFP+ cables, each to the same port number on the CRS326.
 3. The Pis, one at a time.
 
@@ -333,7 +333,7 @@ Do not update this switch and the CRS326 at the same time.
 
 | Symptom | Try |
 | --- | --- |
-| Locked out | Connect a laptop to `ether17` and use WinBox by MAC address, or use the serial console. As a last resort, use the reset button and restore the backup |
+| Locked out | Connect a laptop to `ether17` (`mgmt`) and use WinBox by MAC address, or use the serial console. As a last resort, use the reset button and restore the backup |
 | The bond has no active ports | Check that the CRS326 side is an 802.3ad bond on `sfp-sfpplus1` to `sfp-sfpplus4`, not four separate bridge ports |
 | Only some ports are active | Check that port's cable and link, and that it is not plugged into a port belonging to another bond |
 | An SFP+ port has no link | `/interface/ethernet/monitor <port> once` shows whether the cable is detected. Try another cable, then a fixed speed at both ends: `/interface/ethernet/set <port> auto-negotiation=no speed=10G-baseCR` |
